@@ -6,6 +6,7 @@
 #include "common/Settings.h"
 #include "common/SseParser.h"
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <map>
 #include <thread>
@@ -18,6 +19,21 @@ static bool readUsageTokens(const Json& object, const char* key, long long& valu
     if (!field || !field->isInt() || field->asInt(-1) < 0) return false;
     value = field->asInt();
     return true;
+}
+
+static std::string usageCacheStatus(const Json& usage) {
+    const Json* details = usage.find("prompt_tokens_details");
+    if (!details || !details->isObject()) return "unknown";
+    const Json* cached = details->find("cached_tokens");
+    if (!cached || !cached->isInt() || cached->asInt(-1) < 0) return "unknown";
+    return cached->asInt() > 0 ? "hit" : "miss";
+}
+
+static long long usageCacheWrite(const Json& usage) {
+    const Json* details = usage.find("prompt_tokens_details");
+    if (!details || !details->isObject()) return 0;
+    const Json* write = details->find("cache_creation_input_tokens");
+    return write && write->isInt() && write->asInt(-1) >= 0 ? write->asInt() : 0;
 }
 
 static bool applySessionCacheUsage(const Json& response, const std::string& sessionId,
@@ -53,7 +69,7 @@ static bool applySessionCacheUsage(const Json& response, const std::string& sess
     return true;
 }
 
-static void enrichSessionCacheUsage(const std::string& sessionId, http::Headers headers,
+static bool enrichSessionCacheUsage(const std::string& sessionId, http::Headers headers,
                                     Json& usage) {
     // 落账可能晚于 done：最多查三次，间隔 200/400ms，每阶段超时 800ms。
     // 总重试窗口到期后不再发起新请求；请求本身由 WinHTTP 短超时收束。
@@ -93,11 +109,12 @@ static void enrichSessionCacheUsage(const std::string& sessionId, http::Headers 
             LOG_I("缓存用量回填：session=%s cached=%lld attempts=%d", sessionId.c_str(),
                   usage.get("prompt_tokens_details", Json::object())
                        .get("cached_tokens", Json(0)).asInt(), attempts);
-            return;
+            return true;
         }
     }
     LOG_W("缓存用量补查失败，保留 SSE 用量：session=%s attempts=%d reason=%s",
           sessionId.c_str(), attempts, reason.c_str());
+    return false;
 }
 
 // 历史/客户端文本中若残留 opencode 原生标签，上游会将其识别为自己的工具
@@ -281,6 +298,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     bool personalAccount;
     { std::lock_guard lock(acc.refreshMtx); personalAccount = !acc.auth.isSaas(); }
     const std::string sessionId = crypto::genUuid();
+    r.sessionIdHash = crypto::sha512Hex(sessionId).substr(0, 16);
     Json body = Json::object();
     body.set("session_id", Json(sessionId));
     // 个人账号按请求隔离计费归属；企业账号保持原有双 UUID 行为。
@@ -431,9 +449,13 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
                     r.usage.set("completion_tokens", Json(ct));
                     r.usage.set("total_tokens", Json(tt));
                     Json pd = Json::object();
-                    pd.set("cached_tokens", Json(data.get("cache_read_input_tokens", Json(0)).asInt(0)));
-                    pd.set("cache_creation_input_tokens", Json(data.get("cache_creation_input_tokens", Json(0)).asInt(0)));
-                    r.usage.set("prompt_tokens_details", pd);
+                    const Json* cacheRead = data.find("cache_read_input_tokens");
+                    if (cacheRead && cacheRead->isInt() && cacheRead->asInt(-1) >= 0)
+                        pd.set("cached_tokens", Json(cacheRead->asInt()));
+                    const Json* cacheWrite = data.find("cache_creation_input_tokens");
+                    if (cacheWrite && cacheWrite->isInt() && cacheWrite->asInt(-1) >= 0)
+                        pd.set("cache_creation_input_tokens", Json(cacheWrite->asInt()));
+                    if (!pd.empty()) r.usage.set("prompt_tokens_details", pd);
                     Json cd = Json::object();
                     cd.set("reasoning_tokens", Json(data.get("reasoning_tokens", Json(0)).asInt(0)));
                     r.usage.set("completion_tokens_details", cd);
@@ -554,13 +576,20 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     r.ok = true;
     r.model = configName;
     stream->close();
+    r.cacheStatus = usageCacheStatus(r.usage);
+    r.cacheWriteTokens = usageCacheWrite(r.usage);
     if (personalAccount) {
-        try {
-            // 沿用本次上游请求的账号鉴权，在两种 API 最终 usage/使用记录之前补齐。
-            enrichSessionCacheUsage(sessionId, hd, r.usage);
-        } catch (const std::exception& e) {
-            LOG_W("缓存用量补查异常，保留 SSE 用量：session=%s reason=%s",
-                  sessionId.c_str(), e.what());
+        // 只有 SSE 缺少缓存字段时才补查，避免已命中缓存的普通请求多等 2.5 秒。
+        if (r.cacheStatus == "unknown") {
+            try {
+                if (enrichSessionCacheUsage(sessionId, hd, r.usage)) {
+                    r.cacheStatus = usageCacheStatus(r.usage);
+                    r.cacheWriteTokens = usageCacheWrite(r.usage);
+                }
+            } catch (const std::exception& e) {
+                LOG_W("缓存用量补查异常，保留 SSE 用量：session=%s reason=%s",
+                      sessionId.c_str(), e.what());
+            }
         }
     }
     return r;

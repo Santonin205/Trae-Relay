@@ -124,14 +124,14 @@ void WindowController::applySettingsInstant(HWND hwnd) {
     std::string error;
     if (wantAutostart != autostart::isEnabled()) {
         if (!autostart::setEnabled(wantAutostart, error))
-            MessageBoxA(hwnd, error.c_str(), "开机自启设置失败", MB_ICONERROR);
+            MessageBoxW(hwnd, toWide(error).c_str(), L"开机自启设置失败", MB_ICONERROR);
     }
     cfg.autoStart = autostart::isEnabled();
     if (!cfg.save(error)) {
         cfg.loggingEnabled = previousLoggingEnabled;
         setChecked(IDC_CHK_LOGGING, previousLoggingEnabled);
         InvalidateRect(GetDlgItem(pageSettings_, IDC_CHK_LOGGING), nullptr, FALSE);
-        MessageBoxA(hwnd, error.c_str(), "保存失败", MB_ICONERROR);
+        MessageBoxW(hwnd, toWide(error).c_str(), L"保存失败", MB_ICONERROR);
         return;
     }
     logSetEnabled(cfg.loggingEnabled);
@@ -139,7 +139,7 @@ void WindowController::applySettingsInstant(HWND hwnd) {
     settings::set(makeCoreSettings(cfg));
     if (listenerChanged && service::running()) {
         service::stop();
-        if (!service::start(error)) MessageBoxA(hwnd, error.c_str(), "重启服务失败", MB_ICONERROR);
+        if (!service::start(error)) MessageBoxW(hwnd, toWide(error).c_str(), L"重启服务失败", MB_ICONERROR);
     }
     setControlText(GetDlgItem(pageStatus_, IDC_ED_APIKEY), toWide(cfg.apiKey).c_str());
     refreshStatusPage(hwnd);

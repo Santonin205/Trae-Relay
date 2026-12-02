@@ -124,7 +124,7 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         {
             std::string svcError;
             if (!service::start(svcError))
-                MessageBoxA(hwnd, svcError.c_str(), "服务启动失败", MB_ICONERROR);
+                MessageBoxW(hwnd, toWide(svcError).c_str(), L"服务启动失败", MB_ICONERROR);
             if (!startMinimized_) {
                 createUi(hwnd);
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -375,8 +375,9 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case WM_DESTROY:
         KillTimer(hwnd, kTimerSecond);
         trayRemove();
-        AccountPool::instance().usageFlushPending();
         service::stop();
+        AccountPool::instance().shutdown();
+        AccountPool::instance().usageFlushPending();
         PostQuitMessage(0);
         return 0;
     }

@@ -10,6 +10,7 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
+#include <cerrno>
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -25,9 +26,11 @@ struct WsaInit {
 };
 
 constexpr size_t kMaxHeader = 64 * 1024;
-constexpr size_t kMaxBody = 512ULL * 1024 * 1024;
-// 请求级并发上限（仅统计正在处理的请求；keep-alive 空闲连接不占槽）。
-constexpr int kMaxConcurrent = 64;
+constexpr size_t kMaxBody = 64ULL * 1024 * 1024;
+constexpr size_t kMaxGetBody = 8ULL * 1024;
+// 同时限制连接数、请求级并发和单次请求体，避免未认证慢连接无限占资源。
+constexpr size_t kMaxConnections = 64;
+constexpr int kMaxConcurrent = 32;
 
 struct ServerImpl;
 
@@ -67,17 +70,48 @@ struct ServerImpl : public std::enable_shared_from_this<ServerImpl> {
     std::atomic<bool> running{ false };
     std::atomic<int> active{ 0 }; // 正在处理中的请求数（不含 keep-alive 空闲）
     HttpHandler handler;
+    HttpAuthorizer authorizer;
 
     std::mutex connMtx;
     std::vector<std::shared_ptr<ConnImpl>> conns; // 在途连接（停机时统一 shutdown）
+    std::mutex workerMtx;
+    struct Worker {
+        std::thread thread;
+        std::atomic<bool> done{ false };
+    };
+    std::vector<std::shared_ptr<Worker>> workers;
 
-    void registerConn(const std::shared_ptr<ConnImpl>& c) {
+    bool registerConn(const std::shared_ptr<ConnImpl>& c) {
         std::lock_guard<std::mutex> lk(connMtx);
+        if (conns.size() >= kMaxConnections) return false;
         conns.push_back(c);
+        return true;
     }
     void unregisterConn(const std::shared_ptr<ConnImpl>& c) {
         std::lock_guard<std::mutex> lk(connMtx);
         conns.erase(std::find(conns.begin(), conns.end(), c), conns.end());
+    }
+    void reapFinishedWorkers() {
+        std::vector<std::shared_ptr<Worker>> finished;
+        {
+            std::lock_guard<std::mutex> lk(workerMtx);
+            std::erase_if(workers, [&](const std::shared_ptr<Worker>& worker) {
+                if (!worker->done.load()) return false;
+                finished.push_back(worker);
+                return true;
+            });
+        }
+        for (auto& worker : finished)
+            if (worker->thread.joinable()) worker->thread.join();
+    }
+    void joinWorkers() {
+        std::vector<std::shared_ptr<Worker>> pending;
+        {
+            std::lock_guard<std::mutex> lk(workerMtx);
+            pending.swap(workers);
+        }
+        for (auto& worker : pending)
+            if (worker->thread.joinable()) worker->thread.join();
     }
 };
 
@@ -118,12 +152,28 @@ const char* statusText(int s) {
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 409: return "Conflict";
+    case 413: return "Content Too Large";
     case 429: return "Too Many Requests";
     case 500: return "Internal Server Error";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
     default: return "OK";
     }
+}
+
+void sendResponse(ConnImpl& c, int status, const std::string& contentType,
+                  const std::string& body, bool close = false) {
+    HttpResponseWriter w;
+    w.impl = &c;
+    std::vector<std::pair<std::string, std::string>> extra;
+    if (close) extra.push_back({ "Connection", "close" });
+    w.respond(status, contentType, body, extra);
+}
+
+size_t maxBodyFor(const HttpRequest& req) {
+    if (req.method == "GET" || req.method == "OPTIONS") return kMaxGetBody;
+    if (req.path == "/v1/chat/completions" || req.path == "/v1/responses") return kMaxBody;
+    return 1024ULL * 1024;
 }
 
 // 请求级并发槽 RAII（构造占槽、析构释放；空闲 keep-alive 不持有）
@@ -151,8 +201,7 @@ void handleConnection(ConnImpl& c) {
         size_t sp1 = line.find(' ');
         size_t sp2 = line.find(' ', sp1 + 1);
         if (sp1 == std::string::npos || sp2 == std::string::npos) {
-            sendStatus(c, 400, "Bad Request");
-            c.sendAll("Content-Length: 0\r\nConnection: close\r\n\r\n", 44);
+            sendResponse(c, 400, "application/json", "{\"error\":\"bad request\"}", true);
             break;
         }
         req.method = line.substr(0, sp1);
@@ -168,6 +217,7 @@ void handleConnection(ConnImpl& c) {
         // 头
         size_t contentLen = 0;
         bool expect100 = false;
+        bool contentLenValid = true;
         while (true) {
             std::string hl;
             if (!readLineSock(c, hl, 30000)) { c.m_goneFlag = true; break; }
@@ -179,18 +229,39 @@ void handleConnection(ConnImpl& c) {
             while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(0, 1);
             for (auto& ch : k) ch = (char)tolower((unsigned char)ch);
             req.headers[k] = v;
-            if (k == "content-length") contentLen = (size_t)_strtoui64(v.c_str(), nullptr, 10);
+            if (k == "content-length") {
+                if (v.empty() || v.find_first_not_of("0123456789") != std::string::npos) {
+                    contentLenValid = false;
+                    break;
+                }
+                errno = 0;
+                char* end = nullptr;
+                unsigned long long parsed = _strtoui64(v.c_str(), &end, 10);
+                if (errno == ERANGE || !end || *end != '\0') {
+                    contentLenValid = false;
+                    break;
+                }
+                contentLen = static_cast<size_t>(parsed);
+            }
             if (k == "expect" && v.find("100-continue") != std::string::npos) expect100 = true;
             if (k == "connection" && v.find("close") != std::string::npos) c.keepAlive = false;
         }
         if (c.m_goneFlag) break;
+        if (!contentLenValid) {
+            sendResponse(c, 400, "application/json", "{\"error\":\"invalid content-length\"}", true);
+            break;
+        }
         if (ver == "HTTP/1.0") c.keepAlive = false;
         LOG_D("hsrv: headers done clen=%d", (int)contentLen);
-        if (contentLen > kMaxBody) {
-            static const char kTooLarge[] =
-                "Content-Length: 26\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nbody too large\r\n";
-            sendStatus(c, 400, "Bad Request");
-            c.sendAll(kTooLarge, strlen(kTooLarge));
+        // 先验证凭据，再允许客户端发送大请求体。
+        if (sv->authorizer && !sv->authorizer(req)) {
+            sendResponse(c, 401, "application/json",
+                         "{\"error\":{\"message\":\"API Key 无效\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}",
+                         true);
+            break;
+        }
+        if (contentLen > maxBodyFor(req)) {
+            sendResponse(c, 413, "application/json", "{\"error\":\"request body too large\"}", true);
             break;
         }
         if (expect100) c.sendAll("HTTP/1.1 100 Continue\r\n\r\n", 25);
@@ -221,11 +292,7 @@ void handleConnection(ConnImpl& c) {
         // 超限时回 503 且不断连接，客户端可在同一连接重试。
         ActiveSlot guard(sv);
         if (!guard.held) {
-            static const char kBusy[] =
-                "Content-Type: application/json\r\nContent-Length: 23\r\n"
-                "Connection: keep-alive\r\n\r\n{\"error\":\"server busy\"}";
-            sendStatus(c, 503, "Service Unavailable");
-            c.sendAll(kBusy, strlen(kBusy));
+            sendResponse(c, 503, "application/json", "{\"error\":\"server busy\"}");
             if (c.m_goneFlag.load()) break;
             continue;
         }
@@ -244,20 +311,12 @@ void handleConnection(ConnImpl& c) {
         }
         if (handlerFatal) {
             if (!w.responded() && !c.m_goneFlag.load()) {
-                static const char kErr[] =
-                    "Content-Type: application/json\r\nContent-Length: 26\r\n"
-                    "Connection: close\r\n\r\n{\"error\":\"internal error\"}";
-                sendStatus(c, 500, "Internal Server Error");
-                c.sendAll(kErr, strlen(kErr));
+                sendResponse(c, 500, "application/json", "{\"error\":\"internal error\"}", true);
             }
             break; // 异常后连接内字节流状态不可信，直接关闭
         }
         if (!w.responded()) {
-            static const char kNoResponse[] =
-                "Content-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n"
-                "{\"error\":\"no handler response\"}\r\n";
-            sendStatus(c, 500, "Internal Server Error");
-            c.sendAll(kNoResponse, strlen(kNoResponse));
+            sendResponse(c, 500, "application/json", "{\"error\":\"no handler response\"}", true);
             break;
         }
         if (c.m_goneFlag.load() || !c.keepAlive) break;
@@ -340,6 +399,7 @@ bool HttpServer::start(const std::string& host, int port, std::string& err) {
     if (m_impl) stop();
     auto impl = std::make_shared<ServerImpl>();
     impl->handler = handler;
+    impl->authorizer = authorizer;
     impl->listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (impl->listen == INVALID_SOCKET) {
         err = "socket 创建失败";
@@ -375,20 +435,36 @@ bool HttpServer::start(const std::string& host, int port, std::string& err) {
                 continue;
             }
             try {
+                impl->reapFinishedWorkers();
                 auto conn = std::make_shared<ConnImpl>(s, impl);
-                impl->registerConn(conn);
-                // 工作线程 detach 自回收：线程持有连接的 shared_ptr，
-                // 结束时自动从注册表注销并关闭 socket，不累积线程对象。
-                std::thread([conn]() {
-                    try {
-                        handleConnection(*conn);
-                    } catch (const std::exception& e) {
-                        LOG_E("连接线程异常: %s", e.what());
-                    } catch (...) {
-                        LOG_E("连接线程未知异常");
+                if (!impl->registerConn(conn)) {
+                    sendResponse(*conn, 503, "application/json",
+                                 "{\"error\":\"too many connections\"}", true);
+                    continue;
+                }
+                auto worker = std::make_shared<ServerImpl::Worker>();
+                try {
+                    {
+                        std::lock_guard<std::mutex> lk(impl->workerMtx);
+                        impl->workers.push_back(worker);
                     }
-                    if (conn->server) conn->server->unregisterConn(conn);
-                }).detach();
+                    worker->thread = std::thread([conn, worker]() {
+                        try {
+                            handleConnection(*conn);
+                        } catch (const std::exception& e) {
+                            LOG_E("连接线程异常: %s", e.what());
+                        } catch (...) {
+                            LOG_E("连接线程未知异常");
+                        }
+                        if (conn->server) conn->server->unregisterConn(conn);
+                        worker->done = true;
+                    });
+                } catch (...) {
+                    worker->done = true;
+                    impl->unregisterConn(conn);
+                    conn->s = INVALID_SOCKET; // 由外层 catch 关闭本次 accept 的原始 socket
+                    throw;
+                }
             } catch (const std::exception& e) {
                 LOG_E("接受连接失败: %s", e.what());
                 closesocket(s);
@@ -415,7 +491,7 @@ void HttpServer::stop() {
         impl->listen = INVALID_SOCKET;
     }
     if (impl->acceptThread.joinable()) impl->acceptThread.join();
-    // 打断所有在途连接的阻塞收发，使其工作线程尽快退出
+    // 打断所有在途连接的阻塞收发，使其工作线程尽快退出并 join。
     std::vector<std::shared_ptr<ConnImpl>> snapshot;
     {
         std::lock_guard<std::mutex> lk(impl->connMtx);
@@ -423,6 +499,5 @@ void HttpServer::stop() {
         impl->conns.clear(); // 摘除服务器侧引用；socket 由工作线程的 ConnImpl 析构关闭
     }
     for (auto& c : snapshot) c->shutdown();
-    // 不 join detach 的工作线程：它们各自持有 impl 的 shared_ptr，
-    // 全部退出后 ServerImpl 自动释放；shutdown 已保证阻塞调用很快解除。
+    impl->joinWorkers();
 }

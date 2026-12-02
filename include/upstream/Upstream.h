@@ -199,6 +199,9 @@ struct UpResult {
     std::string finishReason;
     Json usage;
     std::string model;                    // 实际模型名
+    std::string sessionIdHash;             // 上游会话 ID 的短哈希，仅用于诊断
+    std::string cacheStatus = "unknown";   // hit | miss | unknown
+    long long cacheWriteTokens = 0;
 };
 
 // 请求头构造（IDE 头组）

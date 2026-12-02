@@ -52,14 +52,17 @@ struct Account {
 };
 
 // 一条使用记录（usage/usage-YYYYMMDD.jsonl 的一行 / 使用记录页的一行）。
-// 积分差值口径：请求结束后异步补查积分，"补查前余额 − 补查后余额"=该(批)请求
-// 实际消耗；同账号并发多条时差值是合计，merged 标记，无法拆分。
+// 积分差值口径：请求开始余额 − 补查后余额 = 该(批)请求消耗；
+// 同账号并发多条时差值只能作为合计，merged 标记，无法拆分。
 struct UsageRecord {
     time_t ts = 0;
     std::string account;
     std::string model;                       // 模型目录的 configName，统一记录标识
     std::string endpoint;                    // 入站端点：/v1/chat/completions | /v1/responses
     long long in = 0, out = 0, cache = 0;    // token 数（来自上游 token_usage）
+    long long cacheWrite = 0;
+    std::string sessionIdHash;
+    std::string cacheStatus = "unknown";     // hit | miss | unknown
     double creditsBefore = 0, creditsAfter = 0, creditsDelta = 0;
     bool creditsKnown = false;               // false = 积分未回填（显示 "--"）
     bool enterprise = false;                 // account totals are not per-request costs
@@ -70,6 +73,7 @@ struct UsageRecord {
 
 class AccountPool {
 public:
+    ~AccountPool();
     // 自动发现 + 解密全部账号
     void autoDiscover();
     std::vector<std::shared_ptr<Account>> accounts() {
@@ -88,8 +92,8 @@ public:
     // Release the slot and log request failures without suspending the account.
     void release(std::shared_ptr<Account> acc, bool ok, int errorCode);
 
-    // 令牌刷新（过期前 30 分钟触发；串行化）；失败时不动旧 token
-    bool ensureFreshToken(Account& acc);
+    // 令牌刷新（过期前 30 分钟触发；串行化）；force=true 用于 401 后强制换票
+    bool ensureFreshToken(Account& acc, bool force = false);
     // 积分刷新（ide_user_ent_usage）；acc 为空则刷全部
     void refreshCredits(Account* acc = nullptr);
     // 异步积分刷新（请求结束后调用，不阻塞响应）：入队合并，
@@ -108,7 +112,9 @@ public:
     // 统一接收解析后的模型，由记录层取 configName，避免混入显示名或请求别名。
     void usageRecordPending(std::shared_ptr<Account> acc, const ModelCaps& model,
                             const std::string& endpoint,
-                            long long inTok, long long outTok, long long cacheTok, int ms);
+                            long long inTok, long long outTok, long long cacheTok, int ms,
+                            double creditsAtRequestStart, const std::string& sessionIdHash,
+                            const std::string& cacheStatus, long long cacheWrite);
     static constexpr int kUsageHistoryLimit = 100;
     // 分页读取最近 100 条已落账记录：page 0 = 最新 limit 条。
     // hasMore 仅表示这 100 条内还有更早记录；UI 翻页/实时刷新同源。
@@ -119,6 +125,8 @@ public:
     long long usageCountToday(long long* tokens = nullptr, double* creditsConsumed = nullptr);
     // 退出时把未落账的记录写盘（积分未知口径），防丢条目。
     void usageFlushPending();
+    // 停止并 join 积分工作线程；调用后再落盘待结记录。
+    void shutdown();
     // 每日签到：0=到账已确认，1=今日已签到，-1=失败，-2=设备已签到，-3=到账待确认
     int doCheckin(Account& acc);
 
@@ -128,12 +136,13 @@ private:
     AccountPool() = default;
     std::vector<std::shared_ptr<Account>> m_accounts;
     std::atomic<int> m_count{ 0 };
-    std::atomic<int> m_rr{ 0 };
     std::mutex m_mtx;
     // 异步积分刷新队列（单工作线程 + 去重合并）
     std::mutex m_creditQueueMtx;
+    std::condition_variable m_creditCv;
     std::vector<std::shared_ptr<Account>> m_creditQueue;
-    std::atomic<bool> m_creditWorkerBusy{ false };
+    std::jthread m_creditWorker;
+    bool m_creditStopping = false;
     // 使用记录：待积分回填的请求（按收尾顺序），回填后即落盘
     std::mutex m_usageMtx;
     // 使用记录内存缓存（新→旧，最多 100 条）：从文件尾部按需读取，

@@ -1,0 +1,8 @@
+/build/
+/dist/
+/auth/
+/logs/
+/usage/
+/config.json
+/responses_sessions.json
+/output/

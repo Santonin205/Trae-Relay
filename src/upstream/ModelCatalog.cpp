@@ -6,6 +6,7 @@
 #include "upstream/Upstream.h"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <ctime>
 #include <thread>
 
@@ -387,12 +388,12 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
     { std::lock_guard<std::mutex> lk(m_mtx); generation = m_generation; }
     auto cfg = settings::get();
     std::vector<ModelCaps> merged;
+    err.clear();
 
     // get_detail_param 是 Trae 当前 chat_v3 可见模型的权威目录，
     // 同时携带 reasoning_effort_config / max_mode / __max 档案信息。
     std::vector<std::string> primaryVisibleNames;
     bool primaryCatalogOk = false;
-    bool allCatalogsOk = true;
     http::Headers hd = ideHeaders(acc, cfg->ideVersion, cfg->ideVersionCode, false);
     std::string host;
     { std::lock_guard lock(acc.refreshMtx); host = acc.auth.isSaas() ? acc.auth.host : "https://trae-api-cn.mchost.guru"; }
@@ -408,7 +409,6 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
         auto resp = http::send("POST", host + "/api/ide/v1/get_detail_param",
                                 hd, body.dump(), 30000);
         if (!resp.ok()) {
-            allCatalogsOk = false;
             err = std::string(functionName) + " HTTP " + std::to_string(resp.status) + ": " + resp.error;
             LOG_W("get_detail_param(%s) 拉取失败: HTTP %d err=%s body=%s", functionName,
                   resp.status, resp.error.c_str(), resp.body.substr(0, 200).c_str());
@@ -416,7 +416,6 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
         }
         Json j;
         if (!Json::parse(resp.body, j)) {
-            allCatalogsOk = false;
             err = std::string(functionName) + " 响应不是合法 JSON";
             LOG_W("get_detail_param(%s) 响应不是合法 JSON", functionName);
             return;
@@ -425,7 +424,6 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
         const Json& root = data && data->isObject() ? *data : j;
         const Json* cil = root.find("config_info_list");
         if (!cil || !cil->isArray()) {
-            allCatalogsOk = false;
             err = std::string(functionName) + " 响应缺少模型列表";
             return;
         }
@@ -495,7 +493,8 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
     // Trae 当前模型选择器把 chat_v3 / solo_agent 映射成用户可选的主模型目录。
     loadDetailCatalog("chat_v3");
     loadDetailCatalog("solo_agent");
-    if (!allCatalogsOk) return false;
+    if (!primaryCatalogOk) return false;
+    if (!err.empty()) LOG_W("模型目录部分成功，继续提交可用并集：%s", err.c_str());
 
     // 按主目录收敛，避免把其他功能目录的专用/已下线模型暴露给客户端。
     if (primaryCatalogOk && !primaryVisibleNames.empty()) {
@@ -520,7 +519,7 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
         if (acc.retired || generation != m_generation) { err = "账号已切换"; return false; }
         m_cache = std::move(merged);
         m_accountKey = catalogAccountKey(acc);
-        m_cacheErr.clear();
+        m_cacheErr = err;
         m_everOk.store(true);
         m_version.fetch_add(1);
     }

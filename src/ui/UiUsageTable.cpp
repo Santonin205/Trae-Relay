@@ -1,6 +1,7 @@
 #include "ui/UiUsageTable.h"
 #include "ui/UiDrawing.h"
 #include "ui/UiLayout.h"
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 
@@ -84,9 +85,9 @@ static void paintUsageRows(Canvas& dc, int width, int height, const UsageTableVi
     auto measure = [&](const std::wstring& t) { return int(std::ceil(dc.textWidth(t, FUsage))); };
     int visible = usageVisibleRows(height);
     struct RowToks {
-        std::wstring in, out, cache;
-        int wIn = 0, wOut = 0, wCache = 0;
-        bool hasCache = false;
+        std::wstring total, out, detail;
+        int wTotal = 0, wOut = 0, wDetail = 0;
+        bool hasDetail = false;
     };
     std::vector<RowToks> toks;
     int maxStack = 0, iconD = 16, boxD = 14;
@@ -96,17 +97,23 @@ static void paintUsageRows(Canvas& dc, int width, int height, const UsageTableVi
         if (idx >= (int)view.rows.size()) break;
         const UsageRecord& r = view.rows[idx];
         RowToks t;
-        t.in = usageComma(std::max<long long>(0, r.in - r.cache));
+        const long long cached = std::clamp(r.cache, 0LL, std::max(0LL, r.in));
+        const long long fresh = std::max(0LL, r.in - cached);
+        t.total = usageComma(std::max(0LL, r.in));
         t.out = usageComma(r.out);
-        t.wIn = measure(t.in);
+        t.wTotal = measure(t.total);
         t.wOut = measure(t.out);
-        t.hasCache = r.cache > 0;
-        if (t.hasCache) {
-            t.cache = usageCacheTokens(r.cache);
-            t.wCache = measure(t.cache);
+        // 新记录即使缓存字段缺失也要明确显示“缓存未知”；旧记录没有会话哈希，
+        // 不额外占一行，兼容历史 JSONL。
+        t.hasDetail = !r.sessionIdHash.empty() || r.cacheStatus != "unknown" || cached > 0;
+        if (t.hasDetail) {
+            t.detail = r.cacheStatus == "unknown" && cached == 0
+                ? L"缓存未知"
+                : L"缓存 " + usageCacheTokens(cached) + L" + 新增 " + usageComma(fresh);
+            t.wDetail = measure(t.detail);
         }
-        maxStack = std::max(maxStack, std::max(iconD + gap1 + t.wIn + gap2 + iconD + gap1 + t.wOut,
-                                               t.hasCache ? boxD + gap1 + t.wCache : 0));
+        maxStack = std::max(maxStack, std::max(iconD + gap1 + t.wTotal + gap2 + iconD + gap1 + t.wOut,
+                                               t.hasDetail ? boxD + gap1 + t.wDetail : 0));
         toks.push_back(t);
     }
     int x0 = colX + (colW - maxStack) / 2; // 统一左缘：跨行对齐（同 sub2api），整块列内居中
@@ -114,7 +121,7 @@ static void paintUsageRows(Canvas& dc, int width, int height, const UsageTableVi
         const UsageRecord& r = view.rows[view.scroll + i];
         const RowToks& t = toks[i];
         int y = kUsageTop + i * kUsageRowH;
-        int stackTop = y + (kUsageRowH - (t.hasCache ? lineH * 2 + gapV : lineH)) / 2;
+        int stackTop = y + (kUsageRowH - (t.hasDetail ? lineH * 2 + gapV : lineH)) / 2;
         wchar_t ts[32]{};
         struct tm local {};
         time_t tsVal = r.ts;
@@ -128,16 +135,16 @@ static void paintUsageRows(Canvas& dc, int width, int height, const UsageTableVi
         drawCell(ts, 0, y, C_TEXT);
         drawCell(toWide(r.model).c_str(), 1, y, C_TEXT);
         drawCell(toWide(r.endpoint).c_str(), 2, y, C_MUTED);
-        // 行1：未缓存输入 = prompt_tokens − cached_tokens（对齐 sub2api input_tokens 口径）
+        // 行1：总输入固定为 prompt_tokens；输出为 completion_tokens。
         drawTokArrow(dc, x0, stackTop + (lineH - iconD) / 2, iconD, true, C_TOK_IN);
-        drawTokText(t.in, x0 + iconD + gap1, stackTop, C_TOK_NUM);
-        int upX = x0 + iconD + gap1 + t.wIn + gap2;
+        drawTokText(t.total, x0 + iconD + gap1, stackTop, C_TOK_NUM);
+        int upX = x0 + iconD + gap1 + t.wTotal + gap2;
         drawTokArrow(dc, upX, stackTop + (lineH - iconD) / 2, iconD, false, C_TOK_OUT);
         drawTokText(t.out, upX + iconD + gap1, stackTop, C_TOK_NUM);
-        if (t.hasCache) {
+        if (t.hasDetail) {
             int line2 = stackTop + lineH + gapV;
             drawTokBox(dc, x0, line2 + (lineH - boxD) / 2, boxD, C_TOK_BOX);
-            drawTokText(t.cache, x0 + boxD + gap1, line2, C_TOK_CACHE);
+            drawTokText(t.detail, x0 + boxD + gap1, line2, C_TOK_CACHE);
         }
         drawCell(joined, 4, y, r.creditsKnown ? C_ACCENT : C_MUTED);
     }
@@ -153,7 +160,7 @@ void paintUsageTable(Canvas& dc, int width, int height, const UsageTableView& vi
     }
     // 列带：按固定比例分配（几何源 usageColumns），避免端点与 TOKEN 之间出现大段空白
     UsageCols cols = usageColumns(width);
-    const wchar_t* titles[5] = { L"时间", L"模型", L"端点", L"TOKEN", L"消耗" };
+    const wchar_t* titles[5] = { L"时间", L"模型", L"端点", L"TOKEN（↓总输入 / ↑输出）", L"消耗" };
     for (int i = 0; i < 5; ++i) {
         R r{ cols.x[i], 94, cols.w[i], 24 };
         drawText(dc, titles[i], r, FLabel, C_MUTED,

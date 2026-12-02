@@ -12,7 +12,9 @@ configure_file(${SRC}/res/app.manifest.in ${GEN}/app.manifest @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>") # /MT 静态链接
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>") # /MT 静态链接
+endif()
 
 set(TRAE_SOURCES
     ${SRC}/main.cpp
@@ -97,18 +99,26 @@ add_executable(TraeRelay ${TRAE_SOURCES} ${TRAE_HEADERS})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${TRAE_SOURCES} ${TRAE_HEADERS})
 
 # rc.exe 资源数据文件（app.ico）相对 rc 所在目录搜索
-set_source_files_properties(${SRC}/res/app.rc PROPERTIES
-    COMPILE_FLAGS "/I \"${SRC}/res\"")
+if(MSVC)
+    set_source_files_properties(${SRC}/res/app.rc PROPERTIES
+        COMPILE_FLAGS "/I \"${SRC}/res\"")
+endif()
 
 target_include_directories(TraeRelay PRIVATE ${INC})
 target_include_directories(TraeRelay PRIVATE ${GEN})
-target_compile_options(TraeRelay PRIVATE /utf-8)
+if(MSVC)
+    target_compile_options(TraeRelay PRIVATE /utf-8)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(TraeRelay PRIVATE -finput-charset=UTF-8)
+endif()
 target_compile_definitions(TraeRelay PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS SECURITY_WIN32 _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_link_libraries(TraeRelay PRIVATE bcrypt winhttp ws2_32 secur32 shlwapi comctl32 shell32 user32 gdi32 advapi32 ole32 crypt32 d2d1 dwrite windowscodecs shcore dwmapi uxtheme)
 
 # GUI 子系统但保留 main 入口（无控制台窗口）
 if(MSVC)
     target_link_options(TraeRelay PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+elseif(MINGW)
+    target_link_options(TraeRelay PRIVATE -mwindows)
 endif()
 
 # 产物直接落到 dist/
@@ -118,3 +128,35 @@ set_target_properties(TraeRelay PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${DIST}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${DIST}"
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(TraeRelayTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/JsonTests.cpp
+        ${SRC}/common/Json.cpp
+    )
+    target_include_directories(TraeRelayTests PRIVATE ${INC})
+    if(MSVC)
+        target_compile_options(TraeRelayTests PRIVATE /utf-8)
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(TraeRelayTests PRIVATE -finput-charset=UTF-8)
+    endif()
+    target_compile_definitions(TraeRelayTests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    add_test(NAME JsonValidation COMMAND TraeRelayTests)
+
+    add_executable(HttpServerTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/HttpServerTests.cpp
+        ${SRC}/common/HttpServer.cpp
+        ${SRC}/common/Log.cpp
+    )
+    target_include_directories(HttpServerTests PRIVATE ${INC})
+    if(MSVC)
+        target_compile_options(HttpServerTests PRIVATE /utf-8)
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(HttpServerTests PRIVATE -finput-charset=UTF-8)
+    endif()
+    target_compile_definitions(HttpServerTests PRIVATE
+        _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(HttpServerTests PRIVATE ws2_32)
+    add_test(NAME HttpLifecycle COMMAND HttpServerTests)
+endif()

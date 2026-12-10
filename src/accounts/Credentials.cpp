@@ -1,5 +1,6 @@
 #include "accounts/Credentials.h"
 #include "accounts/WebLogin.h"
+#include "accounts/RequestDevice.h"
 #include "accounts/Saas.h"
 #include "common/Crypto.h"
 #include "upstream/ModelCatalog.h"
@@ -67,7 +68,10 @@ void writeAccount(const Account& a){auto text=pack(a).dump();auto encrypted=prot
 std::shared_ptr<Account> load(const Json& row){
     auto text=protect(readFile(vault(str(row,"id"))),true);Json j;bool ok=Json::parse(text,j);SecureZeroMemory(text.data(),text.size());if(!ok)throw std::runtime_error("凭据内容损坏");
     auto a=std::make_shared<Account>();auto& d=a->auth;d.raw=j;d.credentialId=str(row,"id");d.credentialGeneration=str(row,"generation");d.accessToken=str(j,"token");d.refreshToken=str(j,"refreshToken");d.userId=str(j,"userId");d.expiredRaw=str(j,"expiredAt");d.expiredTs=Storage::parseExpiry(d.expiredRaw);d.host=str(j,"host");d.clientId=str(j,"clientId");d.devicePrivateBlob=str(j,"privateBlob");d.deviceInfo=j.get("deviceInfo",Json());a->machineId=str(j,"machineId");a->deviceId=str(j,"deviceId");a->editionId=str(j,"editionId");a->nickname=str(row,"name");a->credits=row.get("credits",Json(-1)).asDouble(-1);
-    saas::restoreIdentity(d);a->enterpriseUsage=row.get("enterpriseUsage",Json::object());if(d.accessToken.empty())throw std::runtime_error("凭据缺少 token，请重新登录");return a;
+    saas::restoreIdentity(d);
+    a->enterpriseUsage=row.get("enterpriseUsage",Json::object());if(d.accessToken.empty())throw std::runtime_error("凭据缺少 token，请重新登录");
+    if (str(row,"source") == "web" && !d.isSaas() && requestDevice::ensure(*a)) writeAccount(*a);
+    return a;
 }
 int find(const std::string& id){auto& rows=registry["rows"];for(size_t i=0;i<rows.size();++i)if(str(rows[i],"id")==id)return (int)i;return -1;}
 bool switchTo(const std::string& id,Json next,std::string& error){
@@ -90,6 +94,14 @@ bool add(std::shared_ptr<Account>a,const std::string& src,std::string& error){
     std::lock_guard lock(guard);try{auto current=AccountPool::instance().accounts();std::unique_lock<std::recursive_mutex> tokenLock;if(!current.empty()){tokenLock=std::unique_lock<std::recursive_mutex>(current.front()->refreshMtx,std::try_to_lock);if(!tokenLock.owns_lock()){error="Credential refresh in progress; retry shortly";return false;}}Json next=registry;int existing=-1;auto fingerprint=crypto::sha512Hex(a->auth.userId+"|"+a->editionId+(a->auth.isSaas()?"|saas|"+a->auth.tenantId:"" ));for(size_t i=0;i<next["rows"].size();++i){auto& r=next["rows"][i];if(str(r,"fingerprint")==fingerprint&&str(r,"source")==src){existing=(int)i;break;}}
         Json r=existing>=0?next["rows"][existing]:Json::object();std::string id=existing>=0?str(r,"id"):crypto::genUuid();a->auth.credentialId=id;a->auth.credentialGeneration=crypto::genUuid();
         if(str(registry,"active")==id){auto current=AccountPool::instance().accounts();if(!current.empty()&&current.front()->active.load()>0){error="该账号有请求进行中，请结束后重新登录";return false;}}
+        if (src == "web" && !a->auth.isSaas()) {
+            // 同一账号重新登录沿用已注册资料，OAuth 登录资料由本次授权更新。
+            if (existing >= 0) {
+                auto previous = load(r);
+                a->auth.raw.set("requestDevice", previous->auth.raw.get("requestDevice", Json::object()));
+            }
+            requestDevice::ensure(*a);
+        }
         r.set("id",id);r.set("generation",a->auth.credentialGeneration);r.set("source",src);r.set("accountType",a->auth.isSaas()?"saas":"personal");r.set("tenantName",a->auth.tenantName);r.set("enterpriseUsage",Json::object());r.set("fingerprint",fingerprint);if(str(r,"name").empty())r.set("name",a->nickname);else a->nickname=str(r,"name");if(existing<0||src=="web")r.set("acquired",Json((int64_t)time(nullptr)));r.set("credits",Json(-1));r.set("creditTime",Json(0));r.set("creditError","");writeAccount(*a);
         if(!r.find("autoCheckin"))r.set("autoCheckin",Json(autoCheckinEnabled(r)));
         if(existing>=0)next["rows"][existing]=r;else next["rows"].push_back(r);
@@ -100,7 +112,11 @@ bool add(std::shared_ptr<Account>a,const std::string& src,std::string& error){
 void initialize(){
     std::lock_guard lock(guard);if(initialized)return;initialized=true;registry.set("source","default");registry.set("active","");registry.set("rows",Json::array());
     try {migrateLegacyDirectory();auto p=root()/L"index.json";if(std::filesystem::exists(p)){Json j;if(!Json::parse(readFile(p),j)||!j.get("rows",Json()).isArray()||(str(j,"source")!="default"&&str(j,"source")!="web"))throw std::runtime_error("凭据索引损坏，未加载账号");registry=j;
-            int i=find(str(j,"active"));if(i>=0&&str(j["rows"][i],"source")==str(j,"source"))AccountPool::instance().replaceActive(load(j["rows"][i]));
+            int i=find(str(j,"active"));if(i>=0&&str(j["rows"][i],"source")==str(j,"source")) {
+                // 注册服务暂时不可用时保留完整索引，允许稍后重新启用账号。
+                try { AccountPool::instance().replaceActive(load(j["rows"][i])); }
+                catch (const std::exception& e) { notice=e.what(); }
+            }
         } else {std::string err;discover(err);if(!err.empty())notice=err;auto rows=registry["rows"];if(rows.size())switchTo(str(rows[0],"id"),registry,err);}
     }catch(const std::exception&e){healthy=false;notice=e.what();}
 }

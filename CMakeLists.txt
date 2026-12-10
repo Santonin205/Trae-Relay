@@ -41,6 +41,7 @@ set(TRAE_SOURCES
     ${SRC}/accounts/AccountPool.cpp
     ${SRC}/accounts/Storage.cpp
     ${SRC}/accounts/Credentials.cpp
+    ${SRC}/accounts/RequestDevice.cpp
     ${SRC}/accounts/WebLogin.cpp
     ${SRC}/accounts/Saas.cpp
     ${SRC}/window/CredentialsPage.cpp

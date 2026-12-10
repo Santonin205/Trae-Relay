@@ -12,6 +12,8 @@ http::Headers ideHeaders(const Account& acc, const std::string& ideVersion,
     std::lock_guard<std::recursive_mutex> lock(acc.refreshMtx);
     http::Headers h;
     h.set("Content-Type", "application/json");
+    // IDE 接口按客户端标识校验请求；通用 HTTP 层继续使用程序自身的 UA。
+    h.set("User-Agent", "TraeClient/TTNet");
     h.set("Authorization", "Cloud-IDE-JWT " + acc.auth.accessToken);
     h.set("X-Cloudide-Token", acc.auth.accessToken);
     h.set("X-Ide-Token", acc.auth.accessToken);

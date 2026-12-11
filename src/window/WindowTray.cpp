@@ -65,7 +65,7 @@ void WindowController::showTrayMenu(HWND hwnd) {
             std::string saveError;
             Config::instance().save(saveError);
         } else {
-            MessageBoxA(hwnd, error.c_str(), "错误", MB_ICONERROR);
+            MessageBoxW(hwnd, toWide(error).c_str(), L"错误", MB_ICONERROR);
         }
         setChecked(IDC_CHK_AUTOSTART, autostart::isEnabled());
         if (uiCreated_)

@@ -189,7 +189,7 @@ UpResult upstreamDispatch(const UpRequest& req, Account& acc, const ModelCaps& c
     // 认证失败 → 刷新令牌后重试一次（握手期失败，尚未向下游发出事件）
     if (!r.ok && !r.clientAborted && (r.code == 1001 || r.httpStatus == 401)) {
         LOG_W("solo 认证失败，刷新令牌后重试: %s", r.error.c_str());
-        AccountPool::instance().ensureFreshToken(acc);
+        if (!AccountPool::instance().ensureFreshToken(acc, true)) return r;
         r = upstreamSolo(req, acc, caps, sink);
     }
     return r;

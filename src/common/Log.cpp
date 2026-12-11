@@ -6,6 +6,7 @@
 #include <mutex>
 #include <atomic>
 #include <string>
+#include <share.h>
 #include <sys/stat.h>
 
 namespace {

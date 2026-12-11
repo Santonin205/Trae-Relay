@@ -29,6 +29,10 @@ bool resolveSettings(Account& acc, const std::string& requested, const std::stri
         return false;
     }
     const ModelConfig* mc = cfg->modelConfig(caps.configName);
+    if (mc && mc->present && !mc->enabled) {
+        err = "模型已禁用: " + caps.configName;
+        return false;
+    }
     rs.requested = requested;
     rs.configName = caps.configName;
     rs.displayName = (mc && !mc->displayName.empty()) ? mc->displayName : caps.displayName;
@@ -299,6 +303,7 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
         return;
     }
     LOG_D("chat: 账号已获取 %s", acc->nickname.c_str());
+    const double creditsAtRequestStart = acc->credits.load();
     AccountPool::instance().ensureFreshToken(*acc);
     ModelCaps caps;
     ResolvedSettings rs;
@@ -315,14 +320,6 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
         sendJsonError(w, 400, "invalid_request_error", perr);
         return;
     }
-    // 模型禁用检查
-    const ModelConfig* mc = settings::get()->modelConfig(caps.configName);
-    if (mc && mc->present && !mc->enabled) {
-        AccountPool::instance().release(acc, false, 0);
-        sendJsonError(w, 400, "invalid_request_error", "模型已禁用: " + caps.configName);
-        return;
-    }
-
     // 消息转换
     std::vector<ChatMessage> messages;
     const Json* arr = body.find("messages");
@@ -566,7 +563,9 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
             if (inT || outT) {
                 int ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - usageStart).count();
-                AccountPool::instance().usageRecordPending(acc, caps, "/v1/chat/completions", inT, outT, cacheT, ms);
+                AccountPool::instance().usageRecordPending(
+                    acc, caps, "/v1/chat/completions", inT, outT, cacheT, ms,
+                    creditsAtRequestStart, r.sessionIdHash, r.cacheStatus, r.cacheWriteTokens);
             }
         }
         AccountPool::instance().release(acc, ok, ok ? 0 : r.code);
@@ -761,6 +760,15 @@ static void handleStatus(const HttpRequest& req, HttpResponseWriter& w) {
 // ---------- 注册 ----------
 
 void apiRegisterRoutes(HttpServer& server) {
+    server.authorizer = [](const HttpRequest& req) {
+        if (req.path == "/health") return true;
+        const std::string& p = req.path;
+        return req.method == "OPTIONS" &&
+               (p == "/v1/models" || p == "/v1/status" ||
+                p == "/v1/chat/completions" || p == "/v1/responses")
+                   ? true
+                   : checkAuth(req);
+    };
     server.handler = [](const HttpRequest& req, HttpResponseWriter& w) {
         LOG_D("请求进入: %s %s", req.method.c_str(), req.path.c_str());
         const std::string& p = req.path;

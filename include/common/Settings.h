@@ -39,7 +39,6 @@ struct CoreSettings {
     // ===== accounts =====
     int maxConcurrentPerAccount = 2;
     int minRequestIntervalMs = 0;
-    std::string poolSelectBy = "credits";   // credits | roundRobin
     // ===== responses =====
     bool responsesEnabled = true;
     bool responsesMapReasoningSummary = true;

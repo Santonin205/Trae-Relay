@@ -669,6 +669,7 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
         sendErr(503, AccountPool::instance().hasUsableAccount() ? "账号并发繁忙，请稍后重试" : "无可用账号");
         return;
     }
+    const double creditsAtRequestStart = acc->credits.load();
     AccountPool::instance().ensureFreshToken(*acc);
     ModelCaps caps;
     ResolvedSettings rs;
@@ -924,7 +925,9 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
         if (inT || outT) {
             int ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - usageStart).count();
-            AccountPool::instance().usageRecordPending(acc, caps, "/v1/responses", inT, outT, cacheT, ms);
+            AccountPool::instance().usageRecordPending(
+                acc, caps, "/v1/responses", inT, outT, cacheT, ms,
+                creditsAtRequestStart, r.sessionIdHash, r.cacheStatus, r.cacheWriteTokens);
         }
         AccountPool::instance().refreshCreditsAsync(acc);
     }

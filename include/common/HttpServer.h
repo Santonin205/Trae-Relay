@@ -32,10 +32,12 @@ public:
 };
 
 using HttpHandler = std::function<void(const HttpRequest&, HttpResponseWriter&)>;
+using HttpAuthorizer = std::function<bool(const HttpRequest&)>;
 
 class HttpServer {
 public:
     HttpHandler handler;
+    HttpAuthorizer authorizer; // 在读取请求体前执行；未设置时允许所有请求
     bool start(const std::string& host, int port, std::string& err);
     int port() const { return m_port; }
     void stop();

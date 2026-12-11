@@ -1,5 +1,6 @@
 // Json.cpp
 #include "common/Json.h"
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -242,18 +243,44 @@ struct Parser {
     }
     bool parseNumber(Json& out) {
         const char* start = p;
-        if (p < end && (*p == '-' || *p == '+')) ++p;
-        bool isDouble = false;
-        while (p < end && ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' || *p == '-' || *p == '+')) {
-            if (*p == '.' || *p == 'e' || *p == 'E') isDouble = true;
+        if (p < end && *p == '-') ++p;
+        if (p >= end) return fail("invalid number");
+        if (*p == '0') {
             ++p;
-        }
-        if (p == start) return fail("invalid number");
-        std::string num(start, p);
-        if (isDouble) {
-            out = Json(strtod(num.c_str(), nullptr));
+            if (p < end && *p >= '0' && *p <= '9') return fail("leading zero in number");
+        } else if (*p >= '1' && *p <= '9') {
+            while (p < end && *p >= '0' && *p <= '9') ++p;
         } else {
-            out = Json(static_cast<int64_t>(_strtoi64(num.c_str(), nullptr, 10)));
+            return fail("invalid number");
+        }
+        bool isDouble = false;
+        if (p < end && *p == '.') {
+            isDouble = true;
+            ++p;
+            if (p >= end || *p < '0' || *p > '9') return fail("invalid fraction");
+            while (p < end && *p >= '0' && *p <= '9') ++p;
+        }
+        if (p < end && (*p == 'e' || *p == 'E')) {
+            isDouble = true;
+            ++p;
+            if (p < end && (*p == '+' || *p == '-')) ++p;
+            if (p >= end || *p < '0' || *p > '9') return fail("invalid exponent");
+            while (p < end && *p >= '0' && *p <= '9') ++p;
+        }
+        std::string num(start, p);
+        char* convertedEnd = nullptr;
+        if (isDouble) {
+            errno = 0;
+            double value = strtod(num.c_str(), &convertedEnd);
+            if (errno == ERANGE || !std::isfinite(value) || convertedEnd != num.c_str() + num.size())
+                return fail("number out of range");
+            out = Json(value);
+        } else {
+            errno = 0;
+            int64_t value = static_cast<int64_t>(_strtoi64(num.c_str(), &convertedEnd, 10));
+            if (errno == ERANGE || convertedEnd != num.c_str() + num.size())
+                return fail("integer out of range");
+            out = Json(value);
         }
         return true;
     }
@@ -308,20 +335,25 @@ struct Parser {
                 case 'u': {
                     unsigned u;
                     if (!parseHex4(u)) return false;
-                    if (u >= 0xD800 && u <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
+                    if (u >= 0xD800 && u <= 0xDBFF) {
+                        if (end - p < 6 || p[0] != '\\' || p[1] != 'u')
+                            return fail("unpaired high surrogate");
                         p += 2;
                         unsigned lo;
                         if (!parseHex4(lo)) return false;
-                        if (lo >= 0xDC00 && lo <= 0xDFFF)
-                            u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
-                        else
-                            appendUtf8(s, u), u = lo; // 非法代理对，两个都输出
+                        if (lo < 0xDC00 || lo > 0xDFFF)
+                            return fail("unpaired high surrogate");
+                        u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                    } else if (u >= 0xDC00 && u <= 0xDFFF) {
+                        return fail("unpaired low surrogate");
                     }
                     appendUtf8(s, u);
                     break;
                 }
                 default: return fail("bad escape");
                 }
+            } else if (static_cast<unsigned char>(c) < 0x20) {
+                return fail("unescaped control character");
             } else {
                 s += c;
             }
@@ -353,6 +385,7 @@ struct Parser {
             skipWs();
             std::string key;
             if (!parseString(key)) return false;
+            if (out.find(key)) return fail("duplicate object key");
             skipWs();
             if (p >= end || *p != ':') return fail("expected ':'");
             ++p;

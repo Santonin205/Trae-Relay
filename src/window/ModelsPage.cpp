@@ -1,6 +1,7 @@
 #include "window/WindowController.h"
 #include "app/Config.h"
 #include <algorithm>
+#include <cstring>
 #include <windowsx.h>
 
 namespace ui {

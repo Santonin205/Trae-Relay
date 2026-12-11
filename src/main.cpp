@@ -8,6 +8,7 @@
 #include "common/Settings.h"
 #include "accounts/Storage.h"
 #include "upstream/ModelCatalog.h"
+#include "ui/UiDrawing.h"
 #include "Version.h"
 #include <windows.h>
 #include <cstdio>
@@ -57,7 +58,8 @@ int main(int argc, char** argv) {
         if (!cfg.load(configPath, err)) {
             // 配置损坏：弹窗（GUI 模式）或 stderr
             fprintf(stderr, "[config] %s\n", err.c_str());
-            MessageBoxA(nullptr, ("配置文件有误，已使用默认配置：\n" + err).c_str(), "Trae Relay", MB_ICONWARNING);
+            MessageBoxW(nullptr, ui::visual::toWide("配置文件有误，已使用默认配置：\n" + err).c_str(),
+                        L"Trae Relay", MB_ICONWARNING);
         }
     }
     // 显式 --tray 或启动设置勾选时，首次启动直接进入托盘。

@@ -18,6 +18,10 @@ AccountPool& AccountPool::instance() {
     return p;
 }
 
+AccountPool::~AccountPool() {
+    shutdown();
+}
+
 void AccountPool::autoDiscover() {
     credentials::initialize();
 }
@@ -45,15 +49,11 @@ std::shared_ptr<Account> AccountPool::acquire(int timeoutMs) {
         }
         std::shared_ptr<Account> picked;
         if (!avail.empty()) {
-            if (cfg->poolSelectBy == "roundRobin") {
-                picked = avail[m_rr.fetch_add(1) % avail.size()];
-            } else {
-                // 积分降序；未知积分(-1)排后
-                std::sort(avail.begin(), avail.end(), [](const std::shared_ptr<Account>& a, const std::shared_ptr<Account>& b) {
-                    return a->credits.load() > b->credits.load();
-                });
-                picked = avail[0];
-            }
+            // 当前同一时间只启用一个账号；积分降序保留未知积分(-1)排后的既有口径。
+            std::sort(avail.begin(), avail.end(), [](const std::shared_ptr<Account>& a, const std::shared_ptr<Account>& b) {
+                return a->credits.load() > b->credits.load();
+            });
+            picked = avail[0];
             // 最小请求间隔
             long long nowMs = (long long)(time(nullptr)) * 1000;
             long long lastMs = picked->lastRequestTs.load();
@@ -85,7 +85,7 @@ void AccountPool::release(std::shared_ptr<Account> acc, bool ok, int errorCode) 
     acc->releaseSlot();
 }
 
-bool AccountPool::ensureFreshToken(Account& acc) {
+bool AccountPool::ensureFreshToken(Account& acc, bool force) {
     std::lock_guard<std::recursive_mutex> lk(acc.refreshMtx);
     if (acc.retired.load()) return false;
     if (acc.credentialDirty) {
@@ -94,13 +94,16 @@ bool AccountPool::ensureFreshToken(Account& acc) {
         acc.credentialDirty = false;
     }
     long long now = (long long)time(nullptr);
-    if (!token::needsRefresh(acc.auth, now)) {
+    if (!force && !token::needsRefresh(acc.auth, now)) {
         // 未知过期时间且从未验证过：尝试刷新一次（fail-safe）
         if (acc.auth.expiredTs != 0) return true;
     }
     if (acc.auth.isSaas()) {
         try { saas::refreshToken(acc.auth); }
-        catch (const std::exception& e) { LOG_W("企业凭据刷新失败: %s", e.what()); return acc.auth.expiredTs > now; }
+        catch (const std::exception& e) {
+            LOG_W("企业凭据刷新失败: %s", e.what());
+            return !force && acc.auth.expiredTs > now;
+        }
         std::string error; acc.credentialDirty = true;
         if (!credentials::persist(acc, error)) return false;
         acc.credentialDirty = false; return true;
@@ -109,7 +112,7 @@ bool AccountPool::ensureFreshToken(Account& acc) {
         std::string error;
         if (!credentials::refreshWeb(acc.auth, error)) {
             LOG_W("网页登录凭据刷新失败: %s", error.c_str());
-            return acc.auth.expiredTs > now;
+            return !force && acc.auth.expiredTs > now;
         }
         acc.credentialDirty = true;
         if (!credentials::persist(acc, error)) return false;
@@ -119,7 +122,8 @@ bool AccountPool::ensureFreshToken(Account& acc) {
     auto rr = token::exchangeToken(acc.auth);
     if (!rr.ok) {
         LOG_W("账号 %s 令牌刷新失败: %s", acc.nickname.c_str(), rr.error.c_str());
-        return acc.auth.expiredTs == 0 || acc.auth.expiredTs > now; // 刷新失败但旧 token 可能仍有效
+        // 普通刷新失败时旧 token 可能仍有效；401 强刷失败则不能原样重试。
+        return !force && (acc.auth.expiredTs == 0 || acc.auth.expiredTs > now);
     }
     acc.auth = rr.auth;
     std::string error;
@@ -321,8 +325,6 @@ void AccountPool::refreshCredits(Account* acc) {
         std::string host = "https://api.trae.cn";
         if (!a->auth.host.empty() && a->auth.host.find("http") == 0) host = a->auth.host;
         while (host.size() && host.back() == '/') host.pop_back();
-        // 使用记录口径：此刻余额即"补查前余额"，与新余额相减=这(批)请求消耗
-        double beforeCredits = a->credits.load();
         Json body = Json::object();
         body.set("require_usage", Json(true));
         body.set("req_source", Json(0));
@@ -342,7 +344,7 @@ void AccountPool::refreshCredits(Account* acc) {
             a->creditsCheckedAt.store((long long)time(nullptr));
             double old = a->credits.exchange(credits);
             LOG_I("账号 %s 积分: %.1f（原 %.1f）", a->nickname.c_str(), credits, old);
-            // 使用记录落账：弹出该账号最老一条待结请求，差值=回填前-回填后
+            // 使用记录落账：差值使用请求开始时的余额快照，避免 SSE 已更新余额后记成 0。
             std::vector<UsageRecord> toWrite;
             {
                 std::lock_guard<std::mutex> lk(m_usageMtx);
@@ -353,12 +355,11 @@ void AccountPool::refreshCredits(Account* acc) {
                 if (count > 0) {
                     for (auto it = m_usagePending.begin(); it != m_usagePending.end(); ++it) {
                         if (!isTarget(*it)) continue;
-                        it->rec.creditsBefore = beforeCredits;
                         it->rec.creditsAfter = credits;
-                        it->rec.creditsKnown = beforeCredits >= 0;
+                        it->rec.creditsKnown = it->rec.creditsBefore >= 0 && credits >= 0;
                         it->rec.merged = count > 1;
                         if (it->rec.creditsKnown)
-                            it->rec.creditsDelta = beforeCredits - credits;
+                            it->rec.creditsDelta = it->rec.creditsBefore - credits;
                         toWrite.push_back(it->rec);
                         LOG_I("账号 %s 使用记录: %s 输入 %lld 输出 %lld 缓存 %lld 积分 %s%.2f 耗时 %dms%s",
                               a->nickname.c_str(), it->rec.model.c_str(), it->rec.in, it->rec.out,
@@ -389,37 +390,44 @@ void AccountPool::refreshCredits(Account* acc) {
 
 void AccountPool::refreshCreditsAsync(std::shared_ptr<Account> acc) {
     if (!acc) return;
-    bool start = false;
     {
         std::lock_guard<std::mutex> lk(m_creditQueueMtx);
+        if (m_creditStopping) return;
         // 已在队列中的账号不重复入队（并发收尾合并为一次查询）
         for (auto& a : m_creditQueue)
             if (a.get() == acc.get()) return;
         m_creditQueue.push_back(std::move(acc));
-        start = !m_creditWorkerBusy.exchange(true);
-    }
-    if (!start) return;
-    std::thread([this] {
-        for (;;) {
-            std::vector<std::shared_ptr<Account>> batch;
-            {
-                std::lock_guard<std::mutex> lk(m_creditQueueMtx);
-                batch.swap(m_creditQueue);
-            }
-            if (!batch.empty()) {
-                for (auto& a : batch) {
-                    if (a) refreshCredits(a.get());
+        if (!m_creditWorker.joinable()) {
+            m_creditWorker = std::jthread([this](std::stop_token) {
+                for (;;) {
+                    std::vector<std::shared_ptr<Account>> batch;
+                    {
+                        std::unique_lock<std::mutex> lk(m_creditQueueMtx);
+                        m_creditCv.wait(lk, [this] {
+                            return m_creditStopping || !m_creditQueue.empty();
+                        });
+                        batch.swap(m_creditQueue);
+                        if (batch.empty() && m_creditStopping) return;
+                    }
+                    for (auto& a : batch)
+                        if (a) refreshCredits(a.get());
                 }
-                continue;
-            }
-            // 队列已空：加锁复核后退出，堵住"生产者入队与 worker 退出竞态"窗口
-            std::lock_guard<std::mutex> lk(m_creditQueueMtx);
-            if (m_creditQueue.empty()) {
-                m_creditWorkerBusy = false;
-                return;
-            }
+            });
         }
-    }).detach();
+    }
+    m_creditCv.notify_one();
+}
+
+void AccountPool::shutdown() {
+    {
+        std::lock_guard<std::mutex> lk(m_creditQueueMtx);
+        m_creditStopping = true;
+    }
+    m_creditCv.notify_all();
+    if (m_creditWorker.joinable()) {
+        m_creditWorker.request_stop();
+        m_creditWorker.join();
+    }
 }
 
 bool AccountPool::updateCreditsFromEvent(Account& acc, const Json& event) {
@@ -455,33 +463,34 @@ static std::wstring usageWiden(const std::string& s) {
 
 static std::string usageDirPath() { return exeDir() + "\\usage"; }
 
-static std::string usageJsonEscape(const std::string& s) {
-    std::string out;
-    for (char c : s) {
-        if (c == '"' || c == '\\') out.push_back('\\');
-        out.push_back(c);
-    }
-    return out;
-}
-
 static void usageAppendLine(const UsageRecord& r) {
     CreateDirectoryW(usageWiden(usageDirPath()).c_str(), nullptr); // 已存在时静默失败
     char tsbuf[32]{};
     struct tm local {};
     localtime_s(&local, &r.ts);
     strftime(tsbuf, sizeof(tsbuf), "%Y-%m-%d %H:%M:%S", &local);
-    char line[1024];
-    int n = snprintf(line, sizeof(line),
-                     "{\"ts\":\"%s\",\"account\":\"%s\",\"model\":\"%s\",\"ep\":\"%s\","
-                     "\"in\":%lld,\"out\":%lld,"
-                     "\"cache\":%lld,\"before\":%.2f,\"after\":%.2f,\"delta\":%.4f,"
-                     "\"known\":%s,\"merged\":%s,\"ms\":%d,\"ok\":%s,\"enterprise\":%s}\n",
-                     tsbuf, usageJsonEscape(r.account).c_str(), usageJsonEscape(r.model).c_str(),
-                     usageJsonEscape(r.endpoint).c_str(),
-                     r.in, r.out, r.cache, r.creditsBefore, r.creditsAfter, r.creditsDelta,
-                     r.creditsKnown ? "true" : "false", r.merged ? "true" : "false",
-                     r.ms, r.ok ? "true" : "false", r.enterprise ? "true" : "false");
-    if (n <= 0) return;
+    Json j = Json::object();
+    j.set("ts", Json(tsbuf));
+    j.set("account", Json(r.account));
+    j.set("model", Json(r.model));
+    j.set("ep", Json(r.endpoint));
+    j.set("in", Json(r.in));
+    j.set("out", Json(r.out));
+    j.set("cache", Json(r.cache));
+    j.set("cacheWrite", Json(r.cacheWrite));
+    j.set("totalPrompt", Json(r.in));
+    j.set("sessionIdHash", Json(r.sessionIdHash));
+    j.set("cacheStatus", Json(r.cacheStatus));
+    j.set("before", Json(r.creditsBefore));
+    j.set("after", Json(r.creditsAfter));
+    j.set("delta", Json(r.creditsDelta));
+    j.set("known", Json(r.creditsKnown));
+    j.set("merged", Json(r.merged));
+    j.set("ms", Json(r.ms));
+    j.set("ok", Json(r.ok));
+    j.set("enterprise", Json(r.enterprise));
+    std::string line = j.dump();
+    line.push_back('\n');
     char day[16]{};
     strftime(day, sizeof(day), "%Y%m%d", &local);
     FILE* f = _wfopen(usageWiden(usageDirPath() + "\\usage-" + day + ".jsonl").c_str(), L"ab");
@@ -489,7 +498,7 @@ static void usageAppendLine(const UsageRecord& r) {
         LOG_W("使用记录写入失败: %s", (usageDirPath() + "\\usage-" + day + ".jsonl").c_str());
         return;
     }
-    fwrite(line, 1, (size_t)n, f);
+    fwrite(line.data(), 1, line.size(), f);
     fclose(f);
 }
 
@@ -510,7 +519,9 @@ static bool usageParseTs(const std::string& s, time_t& out) {
 
 void AccountPool::usageRecordPending(std::shared_ptr<Account> acc, const ModelCaps& model,
                                      const std::string& endpoint,
-                                     long long inTok, long long outTok, long long cacheTok, int ms) {
+                                     long long inTok, long long outTok, long long cacheTok, int ms,
+                                     double creditsAtRequestStart, const std::string& sessionIdHash,
+                                     const std::string& cacheStatus, long long cacheWrite) {
     if (!acc) return;
     UsageRecord r;
     r.ts = time(nullptr);
@@ -520,6 +531,10 @@ void AccountPool::usageRecordPending(std::shared_ptr<Account> acc, const ModelCa
     r.in = inTok;
     r.out = outTok;
     r.cache = cacheTok;
+    r.cacheWrite = cacheWrite;
+    r.sessionIdHash = sessionIdHash;
+    r.cacheStatus = cacheStatus.empty() ? "unknown" : cacheStatus;
+    r.creditsBefore = creditsAtRequestStart;
     r.ms = ms;
     if (acc->auth.isSaas()) { r.enterprise = true; usageAppend(r); return; }
     std::lock_guard<std::mutex> lk(m_usageMtx);
@@ -557,6 +572,9 @@ static bool usageParseLine(const std::string& line, UsageRecord& r) {
     r.in = j.get("in", Json((double)0)).asInt(0);
     r.out = j.get("out", Json((double)0)).asInt(0);
     r.cache = j.get("cache", Json((double)0)).asInt(0);
+    r.cacheWrite = j.get("cacheWrite", Json((double)0)).asInt(0);
+    r.sessionIdHash = j.get("sessionIdHash", Json("")).asString();
+    r.cacheStatus = j.get("cacheStatus", Json("unknown")).asString();
     r.creditsBefore = j.get("before", Json((double)0)).asDouble(0);
     r.creditsAfter = j.get("after", Json((double)0)).asDouble(0);
     r.creditsDelta = j.get("delta", Json((double)0)).asDouble(0);
@@ -593,8 +611,8 @@ static void usageReadRecent(FILE* file, std::vector<UsageRecord>& rows, size_t l
             const char c = block[i - 1];
             if (c == '\n') appendLine();
             else if (c != '\r' && !oversized) {
-                // 与顺序读取的 2048 字节行缓冲保持一致，损坏长行不会膨胀内存。
-                if (reversed.size() < 2047) reversed.push_back(c);
+                // 单条记录仍设上限，但远高于正常账号/模型字段长度。
+                if (reversed.size() < 65535) reversed.push_back(c);
                 else oversized = true;
             }
         }
@@ -696,7 +714,7 @@ long long AccountPool::usageCountToday(long long* tokens, double* creditsConsume
         strftime(day, sizeof(day), "%Y%m%d", &local);
         FILE* file = _wfopen(usageWiden(usageDirPath() + "\\usage-" + day + ".jsonl").c_str(), L"rb");
         if (file) {
-            char line[2048];
+            char line[65536];
             while (fgets(line, sizeof(line), file)) {
                 UsageRecord record;
                 if (!usageParseLine(line, record) || record.ts < start || record.ts >= end) continue;

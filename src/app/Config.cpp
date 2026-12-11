@@ -50,7 +50,6 @@ void Config::applyJson(const Json& j) {
         allowLan = s->get("allowLan", Json(allowLan)).asBool(allowLan);
         apiKey = s->get("apiKey", Json(apiKey)).asString();
         allowAnyApiKey = s->get("allowAnyApiKey", Json(false)).asBool(false);
-        apiKeyProtected = s->get("apiKeyProtected", Json(apiKeyProtected)).asBool(apiKeyProtected);
         upstreamTimeoutSec = (int)s->get("upstreamTimeoutSec", Json(upstreamTimeoutSec)).asInt(upstreamTimeoutSec);
         firstEventTimeoutSec = (int)s->get("firstEventTimeoutSec", Json(firstEventTimeoutSec)).asInt(firstEventTimeoutSec);
         maxConcurrentPerAccount = (int)s->get("maxConcurrentPerAccount", Json(maxConcurrentPerAccount)).asInt(maxConcurrentPerAccount);
@@ -88,8 +87,6 @@ void Config::applyJson(const Json& j) {
         defaultIsMaxMode = (int)d->get("isMaxMode", Json(defaultIsMaxMode)).asInt(defaultIsMaxMode) ? 1 : 0;
         defaultMaxContextWindow = d->get("maxContextWindow", Json((double)defaultMaxContextWindow)).asInt(defaultMaxContextWindow);
         defaultStream = d->get("stream", Json(defaultStream)).asBool(defaultStream);
-        autoContinue = d->get("autoContinue", Json(autoContinue)).asBool(autoContinue);
-        maxAutoContinue = (int)d->get("maxAutoContinue", Json(maxAutoContinue)).asInt(maxAutoContinue);
     }
     const Json* rs = j.find("responses");
     if (rs && rs->isObject()) {
@@ -111,11 +108,6 @@ void Config::applyJson(const Json& j) {
             if (checkinMinute < 0) checkinMinute = 0;
             if (checkinMinute > 59) checkinMinute = 59;
         }
-        const Json* po = ac->find("pool");
-        if (po && po->isObject()) {
-            poolSelectBy = po->get("selectBy", Json(poolSelectBy)).asString();
-            if (poolSelectBy != "credits" && poolSelectBy != "roundRobin") poolSelectBy = "credits";
-        }
     }
     const Json* lg = j.find("logging");
     if (lg && lg->isObject()) {
@@ -123,7 +115,6 @@ void Config::applyJson(const Json& j) {
         logLevel = lg->get("level", Json(logLevel)).asString();
         logDir = lg->get("dir", Json(logDir)).asString();
         logRetainDays = (int)lg->get("retainDays", Json(logRetainDays)).asInt(logRetainDays);
-        logRedactSecrets = lg->get("redactSecrets", Json(logRedactSecrets)).asBool(logRedactSecrets);
         if (logLevel != "trace" && logLevel != "debug" && logLevel != "info" && logLevel != "warn" && logLevel != "error") logLevel = "info";
     }
     const Json* ms = j.find("models");
@@ -221,7 +212,7 @@ Json Config::toJson() const {
     svc.set("allowLan", Json(allowLan));
     svc.set("apiKey", Json(apiKey));
     svc.set("allowAnyApiKey", Json(allowAnyApiKey));
-    svc.set("apiKeyProtected", Json(apiKeyProtected));
+    svc.erase("apiKeyProtected");
     svc.set("upstreamTimeoutSec", Json(upstreamTimeoutSec));
     svc.set("firstEventTimeoutSec", Json(firstEventTimeoutSec));
     svc.set("maxConcurrentPerAccount", Json(maxConcurrentPerAccount));
@@ -248,8 +239,8 @@ Json Config::toJson() const {
     if (defaultMaxContextWindow) d.set("maxContextWindow", Json(defaultMaxContextWindow));
     else if (d.find("maxContextWindow")) d.set("maxContextWindow", Json(nullptr));
     d.set("stream", Json(defaultStream));
-    d.set("autoContinue", Json(autoContinue));
-    d.set("maxAutoContinue", Json(maxAutoContinue));
+    d.erase("autoContinue");
+    d.erase("maxAutoContinue");
     j.set("defaults", d);
 
     Json rs = j.find("responses") && j.find("responses")->isObject() ? *j.find("responses") : Json::object();
@@ -269,7 +260,7 @@ Json Config::toJson() const {
     Json po = ac.find("pool") && ac.find("pool")->isObject() ? *ac.find("pool") : Json::object();
     po.erase("cooldownSec");
     po.erase("disableAfterFails");
-    po.set("selectBy", Json(poolSelectBy));
+    po.erase("selectBy");
     ac.set("pool", po);
     j.set("accounts", ac);
 
@@ -278,7 +269,7 @@ Json Config::toJson() const {
     lg.set("enabled", Json(loggingEnabled));
     lg.set("dir", Json(logDir));
     lg.set("retainDays", Json(logRetainDays));
-    lg.set("redactSecrets", Json(logRedactSecrets));
+    lg.erase("redactSecrets");
     j.set("logging", lg);
 
     Json ms = Json::object();
@@ -366,7 +357,6 @@ std::shared_ptr<const CoreSettings> makeCoreSettings(const Config& cfg) {
     s->defaultStream = cfg.defaultStream;
     s->maxConcurrentPerAccount = cfg.maxConcurrentPerAccount;
     s->minRequestIntervalMs = cfg.minRequestIntervalMs;
-    s->poolSelectBy = cfg.poolSelectBy;
     s->responsesEnabled = cfg.responsesEnabled;
     s->responsesMapReasoningSummary = cfg.responsesMapReasoningSummary;
     s->responsesSessionCacheSize = cfg.responsesSessionCacheSize;

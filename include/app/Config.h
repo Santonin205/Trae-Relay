@@ -15,14 +15,13 @@ struct Config {
     bool allowLan = false;
     std::string apiKey;
     bool allowAnyApiKey = false;
-    bool apiKeyProtected = false;
     int upstreamTimeoutSec = 120;
     int firstEventTimeoutSec = 120;
     int maxConcurrentPerAccount = 2;
     int minRequestIntervalMs = 0;
     // ===== startup =====
     bool autoStart = false;              // 仅回显，权威在注册表
-    bool startMinimizedToTray = true;
+    bool startMinimizedToTray = false;
     bool minimizeToTrayOnClose = true;
     std::string trayClickAction = "show";   // show | none
     bool singleInstance = true;
@@ -36,8 +35,6 @@ struct Config {
     int defaultIsMaxMode = 0;
     long long defaultMaxContextWindow = 0;
     bool defaultStream = false;         // OpenAI 规范默认 false；客户端显式传 stream 照常生效
-    bool autoContinue = true;
-    int maxAutoContinue = 10;
     // ===== responses =====
     bool responsesEnabled = true;
     bool responsesMapReasoningSummary = true;
@@ -48,13 +45,11 @@ struct Config {
     bool checkinEnabled = true;
     int checkinHour = 10;
     int checkinMinute = 0;
-    std::string poolSelectBy = "credits";   // credits | roundRobin
     // ===== logging =====
     std::string logLevel = "info";
     bool loggingEnabled = true;
     std::string logDir;                     // 空 = <exe目录>\logs
     int logRetainDays = 7;
-    bool logRedactSecrets = true;
     // ===== models =====
     std::vector<ModelConfig> models;
     // ===== 运行时 =====

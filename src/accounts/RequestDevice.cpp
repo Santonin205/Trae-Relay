@@ -8,13 +8,13 @@
 #include <stdexcept>
 
 namespace requestDevice {
-namespace {
-std::string field(const Json& j, const char* name) {
-    return j.get(name, Json("")).asString();
-}
 bool validId(const std::string& id) {
     return !id.empty() && id.size() <= 20 && id.find_first_not_of("0123456789") == std::string::npos &&
            id.find_first_not_of('0') != std::string::npos;
+}
+namespace {
+std::string field(const Json& j, const char* name) {
+    return j.get(name, Json("")).asString();
 }
 std::string osVersion() {
     OSVERSIONINFOW v{};
@@ -37,7 +37,7 @@ Json request(const char* method, const std::string& url, const Json& body) {
 }
 }
 
-bool ensure(Account& account) {
+bool ensure(Account& account, bool localCredentials) {
     auto profile = account.auth.raw.get("requestDevice", Json::object());
     const auto savedId = field(profile, "deviceId");
     if (validId(savedId) && validId(field(profile, "installId")) &&
@@ -47,6 +47,19 @@ bool ensure(Account& account) {
         return changed;
     }
     if (account.auth.userId.empty()) throw std::runtime_error("设备注册缺少账号标识");
+
+    // 已保存的账号注册资料优先；本地 AHA ID 在重新读取和重启后继续复用。
+    if (localCredentials && profile.empty()) {
+        if (validId(account.deviceId)) return false;
+        for (const auto& edition : Storage::discoverEditions()) {
+            if (edition.id != account.editionId) continue;
+            auto deviceId = Storage::readAhaDeviceId(edition.userDir);
+            if (validId(deviceId)) {
+                account.deviceId = std::move(deviceId);
+                return true;
+            }
+        }
+    }
 
     // 逻辑设备按账号固定，同一账号重新登录、注册重试仍使用同一份资料。
     // 此处独立于 OAuth DeviceInfo 和设备私钥，也无需读取 Trae 的本机缓存。

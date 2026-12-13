@@ -49,7 +49,8 @@ void WindowController::tickAutoCheckin(HWND hwnd) {
         const long long today = (local.tm_year + 1900LL) * 10000 +
                                (local.tm_mon + 1) * 100 + local.tm_mday;
         int nowMin = local.tm_hour * 60 + local.tm_min;
-        int targetMin = cfg.checkinHour * 60 + cfg.checkinMinute;
+        // 设定时间 + 当日抖动偏移（同一天固定），到达后才开始处理。
+        int targetMin = cfg.checkinTargetMinute(today);
         if (nowMin < targetMin || checkinRunning_.load() || credentials::busy()) return;
         if (credentials::hasDueCheckin(today,now)) {
             checkinRunning_ = true;

@@ -39,6 +39,7 @@ inline constexpr int IDC_CHK_CHECKIN = 1306;
 inline constexpr int IDC_ED_HOUR = 1307;
 inline constexpr int IDC_CHK_LOGGING = 1308;
 inline constexpr int IDC_ED_MINUTE = 1311;
+inline constexpr int IDC_ED_JITTER = 1312;
 inline constexpr int IDC_NAV_CREDENTIALS = 1005;
 inline constexpr int IDC_CRED_DEFAULT = 1500, IDC_CRED_WEB = 1501;
 inline constexpr int IDC_CRED_LOAD = 1502, IDC_CRED_LOGIN = 1503, IDC_CRED_REFRESH = 1504;

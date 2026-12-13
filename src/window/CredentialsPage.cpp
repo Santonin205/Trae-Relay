@@ -26,7 +26,7 @@ struct CredentialTableLayout {
 };
 std::wstring dateText(long long value) {if(value<=0)return L"未查询";time_t t=(time_t)value;tm local{};localtime_s(&local,&t);wchar_t b[40];wcsftime(b,40,L"%Y-%m-%d %H:%M",&local);return b;}
 std::string utf8(const std::wstring& text){int n=WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),nullptr,0,nullptr,nullptr);std::string out(n,0);WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),out.data(),n,nullptr,nullptr);return out;}
-const wchar_t* checkinHint(const CredentialRow& row) {
+std::wstring checkinHint(const CredentialRow& row) {
     if(row.enterprise) return L"不适用";
     if(row.checkinDay==credentials::checkinDay()) {
         if(row.checkinResult==0||row.checkinResult==1) return L"今日已签到";
@@ -34,8 +34,13 @@ const wchar_t* checkinHint(const CredentialRow& row) {
         if(row.checkinResult==-3) return L"到账待确认";
         if(row.checkinResult==-1) return row.autoCheckin?L"失败，稍后重试":L"签到失败";
     }
-    if(row.autoCheckin) return Config::instance().checkinEnabled?L"等待签到":L"总开关已关闭";
-    return L"";
+    if(!row.autoCheckin) return L"";
+    auto& cfg = Config::instance();
+    if(!cfg.checkinEnabled) return L"总开关已关闭";
+    const int target = cfg.checkinTargetMinute(credentials::checkinDay());
+    wchar_t hint[48]{};
+    swprintf(hint, 48, L"等待 %02d:%02d 签到", target / 60, target % 60);
+    return hint;
 }
 }
 void WindowController::createCredentialsControls(){

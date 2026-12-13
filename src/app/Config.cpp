@@ -106,10 +106,13 @@ void Config::applyJson(const Json& j) {
             checkinEnabled = ci->get("enabled", Json(checkinEnabled)).asBool(checkinEnabled);
             checkinHour = (int)ci->get("hour", Json(checkinHour)).asInt(checkinHour);
             checkinMinute = (int)ci->get("minute", Json(checkinMinute)).asInt(checkinMinute);
+            checkinJitterMinutes = (int)ci->get("jitterMinutes", Json(checkinJitterMinutes)).asInt(checkinJitterMinutes);
             if (checkinHour < 0) checkinHour = 0;
             if (checkinHour > 23) checkinHour = 23;
             if (checkinMinute < 0) checkinMinute = 0;
             if (checkinMinute > 59) checkinMinute = 59;
+            if (checkinJitterMinutes < 0) checkinJitterMinutes = 0;
+            if (checkinJitterMinutes > 1440) checkinJitterMinutes = 1440;
         }
         const Json* po = ac->find("pool");
         if (po && po->isObject()) {
@@ -265,6 +268,7 @@ Json Config::toJson() const {
     ci.set("enabled", Json(checkinEnabled));
     ci.set("hour", Json(checkinHour));
     ci.set("minute", Json(checkinMinute));
+    ci.set("jitterMinutes", Json(checkinJitterMinutes));
     ac.set("checkin", ci);
     Json po = ac.find("pool") && ac.find("pool")->isObject() ? *ac.find("pool") : Json::object();
     po.erase("cooldownSec");
@@ -346,6 +350,25 @@ void Config::upsertModel(const ModelConfig& m) {
     for (auto& e : models)
         if (e.name == m.name) { e = m; return; }
     models.push_back(m);
+}
+
+int Config::checkinJitterForDay(long long day) const {
+    if (checkinJitterMinutes <= 0) return 0;
+    // FNV-1a：以本地密钥与日期为种子，同一台机器同一天得到固定偏移，
+    // 重启后不变；不同账号/机器之间不会集中在同一分钟。
+    unsigned long long hash = 1469598103934665603ULL;
+    auto mix = [&hash](const std::string& text) {
+        for (unsigned char c : text) { hash ^= c; hash *= 1099511628211ULL; }
+        hash ^= 0xFF; hash *= 1099511628211ULL;
+    };
+    mix(apiKey);
+    mix(std::to_string(day));
+    return (int)(hash % (unsigned long long)(checkinJitterMinutes + 1));
+}
+
+int Config::checkinTargetMinute(long long day) const {
+    const int base = checkinHour * 60 + checkinMinute;
+    return std::min(base + checkinJitterForDay(day), 23 * 60 + 59);
 }
 
 // Config → core 设置快照：逐字段拷贝，core 从此只认这份不可变数据。

@@ -48,6 +48,7 @@ struct Config {
     bool checkinEnabled = true;
     int checkinHour = 10;
     int checkinMinute = 0;
+    int checkinJitterMinutes = 0;           // 0 = 不抖动；否则在 [0, N] 分钟内随机
     std::string poolSelectBy = "credits";   // credits | roundRobin
     // ===== logging =====
     std::string logLevel = "info";
@@ -66,6 +67,10 @@ struct Config {
     bool load(const std::string& explicitPath, std::string& err);
     bool save(std::string& err);            // tmp + 原子替换
     Json toJson() const;
+    // 当日签到抖动偏移（分钟）：按日期确定性生成，同一天内固定，重启不变。
+    int checkinJitterForDay(long long day) const;
+    // 当日实际签到时刻（自 0 点起的分钟数），已叠加抖动并封顶 23:59。
+    int checkinTargetMinute(long long day) const;
     // 解析请求模型名 → 配置（含 alias），找不到返回 nullptr
     const ModelConfig* modelConfig(const std::string& name) const;
     void upsertModel(const ModelConfig& m);

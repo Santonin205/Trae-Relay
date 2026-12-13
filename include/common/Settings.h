@@ -40,6 +40,11 @@ struct CoreSettings {
     int maxConcurrentPerAccount = 2;
     int minRequestIntervalMs = 0;
     std::string poolSelectBy = "credits";   // credits | roundRobin
+    // ===== checkin =====
+    bool checkinEnabled = true;
+    int checkinHour = 10;
+    int checkinMinute = 0;
+    int checkinJitterMinutes = 0;           // 0 = 不抖动
     // ===== responses =====
     bool responsesEnabled = true;
     bool responsesMapReasoningSummary = true;
@@ -59,3 +64,11 @@ std::shared_ptr<const CoreSettings> get();
 // 写：app 层在启动/应用设置时整份替换（原子），传空指针忽略。
 void set(std::shared_ptr<const CoreSettings> s);
 } // namespace settings
+
+// 签到时刻抖动：以账号标识为种子按日期确定性生成，同一账号同一天固定，
+// 重启不变；不同账号在同一天得到不同偏移，不会挤在同一分钟。
+namespace checkin {
+int jitterMinutes(int range, const std::string& seed, long long day);
+// 实际签到时刻（自 0 点起的分钟数），已叠加抖动并封顶 23:59。
+int targetMinute(int hour, int minute, int range, const std::string& seed, long long day);
+} // namespace checkin

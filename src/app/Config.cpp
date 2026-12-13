@@ -352,25 +352,6 @@ void Config::upsertModel(const ModelConfig& m) {
     models.push_back(m);
 }
 
-int Config::checkinJitterForDay(long long day) const {
-    if (checkinJitterMinutes <= 0) return 0;
-    // FNV-1a：以本地密钥与日期为种子，同一台机器同一天得到固定偏移，
-    // 重启后不变；不同账号/机器之间不会集中在同一分钟。
-    unsigned long long hash = 1469598103934665603ULL;
-    auto mix = [&hash](const std::string& text) {
-        for (unsigned char c : text) { hash ^= c; hash *= 1099511628211ULL; }
-        hash ^= 0xFF; hash *= 1099511628211ULL;
-    };
-    mix(apiKey);
-    mix(std::to_string(day));
-    return (int)(hash % (unsigned long long)(checkinJitterMinutes + 1));
-}
-
-int Config::checkinTargetMinute(long long day) const {
-    const int base = checkinHour * 60 + checkinMinute;
-    return std::min(base + checkinJitterForDay(day), 23 * 60 + 59);
-}
-
 // Config → core 设置快照：逐字段拷贝，core 从此只认这份不可变数据。
 std::shared_ptr<const CoreSettings> makeCoreSettings(const Config& cfg) {
     auto s = std::make_shared<CoreSettings>();
@@ -390,6 +371,10 @@ std::shared_ptr<const CoreSettings> makeCoreSettings(const Config& cfg) {
     s->maxConcurrentPerAccount = cfg.maxConcurrentPerAccount;
     s->minRequestIntervalMs = cfg.minRequestIntervalMs;
     s->poolSelectBy = cfg.poolSelectBy;
+    s->checkinEnabled = cfg.checkinEnabled;
+    s->checkinHour = cfg.checkinHour;
+    s->checkinMinute = cfg.checkinMinute;
+    s->checkinJitterMinutes = cfg.checkinJitterMinutes;
     s->responsesEnabled = cfg.responsesEnabled;
     s->responsesMapReasoningSummary = cfg.responsesMapReasoningSummary;
     s->responsesSessionCacheSize = cfg.responsesSessionCacheSize;

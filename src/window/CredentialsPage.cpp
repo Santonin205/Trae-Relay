@@ -37,7 +37,9 @@ std::wstring checkinHint(const CredentialRow& row) {
     if(!row.autoCheckin) return L"";
     auto& cfg = Config::instance();
     if(!cfg.checkinEnabled) return L"总开关已关闭";
-    const int target = cfg.checkinTargetMinute(credentials::checkinDay());
+    // 每个账号按自己的 ID 独立抖动，这里显示该账号当天的实际时刻。
+    const int target = row.checkinTarget >= 0 ? row.checkinTarget
+                                              : credentials::checkinTargetMinute(row.id, credentials::checkinDay());
     wchar_t hint[48]{};
     swprintf(hint, 48, L"等待 %02d:%02d 签到", target / 60, target % 60);
     return hint;

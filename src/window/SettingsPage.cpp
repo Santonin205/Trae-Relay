@@ -38,14 +38,11 @@ void WindowController::paintSettingsPage(Canvas& dc, int width, int) {
     drawText(dc, L"分钟", { 716, 403, 40, 32 }, FSmall, C_MUTED,
              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     if (Config::instance().checkinJitterMinutes > 0) {
-        // 抖动按当天日期确定性生成，这里直接展示今天实际会用的时刻。
+        // 抖动按账号独立生成，这里只说明规则，具体时刻见凭据管理每行。
         auto& cfg = Config::instance();
-        const long long day = credentials::checkinDay();
-        const int target = cfg.checkinTargetMinute(day);
         wchar_t hint[128]{};
-        swprintf(hint, 128, L"今日 %02d:%02d 签到（%02d:%02d 起随机延后 %d 分钟）",
-                 target / 60, target % 60, cfg.checkinHour, cfg.checkinMinute,
-                 target - (cfg.checkinHour * 60 + cfg.checkinMinute));
+        swprintf(hint, 128, L"每个账号在 %02d:%02d 后各自随机延后 0～%d 分钟，当天固定",
+                 cfg.checkinHour, cfg.checkinMinute, cfg.checkinJitterMinutes);
         drawText(dc, hint, { 60, 436, width - 120, 16 }, FSmall, C_MUTED,
                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     }

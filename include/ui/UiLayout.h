@@ -40,6 +40,7 @@ R modelComboBox(int width);
 R portBox(int = 0);
 R hourBox(int = 0);
 R minuteBox(int = 0);
+R jitterBox(int = 0);
 
 
 } // namespace ui::visual

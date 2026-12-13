@@ -106,10 +106,13 @@ void Config::applyJson(const Json& j) {
             checkinEnabled = ci->get("enabled", Json(checkinEnabled)).asBool(checkinEnabled);
             checkinHour = (int)ci->get("hour", Json(checkinHour)).asInt(checkinHour);
             checkinMinute = (int)ci->get("minute", Json(checkinMinute)).asInt(checkinMinute);
+            checkinJitterMinutes = (int)ci->get("jitterMinutes", Json(checkinJitterMinutes)).asInt(checkinJitterMinutes);
             if (checkinHour < 0) checkinHour = 0;
             if (checkinHour > 23) checkinHour = 23;
             if (checkinMinute < 0) checkinMinute = 0;
             if (checkinMinute > 59) checkinMinute = 59;
+            if (checkinJitterMinutes < 0) checkinJitterMinutes = 0;
+            if (checkinJitterMinutes > 1440) checkinJitterMinutes = 1440;
         }
         const Json* po = ac->find("pool");
         if (po && po->isObject()) {
@@ -265,6 +268,7 @@ Json Config::toJson() const {
     ci.set("enabled", Json(checkinEnabled));
     ci.set("hour", Json(checkinHour));
     ci.set("minute", Json(checkinMinute));
+    ci.set("jitterMinutes", Json(checkinJitterMinutes));
     ac.set("checkin", ci);
     Json po = ac.find("pool") && ac.find("pool")->isObject() ? *ac.find("pool") : Json::object();
     po.erase("cooldownSec");
@@ -367,6 +371,10 @@ std::shared_ptr<const CoreSettings> makeCoreSettings(const Config& cfg) {
     s->maxConcurrentPerAccount = cfg.maxConcurrentPerAccount;
     s->minRequestIntervalMs = cfg.minRequestIntervalMs;
     s->poolSelectBy = cfg.poolSelectBy;
+    s->checkinEnabled = cfg.checkinEnabled;
+    s->checkinHour = cfg.checkinHour;
+    s->checkinMinute = cfg.checkinMinute;
+    s->checkinJitterMinutes = cfg.checkinJitterMinutes;
     s->responsesEnabled = cfg.responsesEnabled;
     s->responsesMapReasoningSummary = cfg.responsesMapReasoningSummary;
     s->responsesSessionCacheSize = cfg.responsesSessionCacheSize;

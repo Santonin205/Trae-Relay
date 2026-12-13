@@ -48,6 +48,7 @@ struct Config {
     bool checkinEnabled = true;
     int checkinHour = 10;
     int checkinMinute = 0;
+    int checkinJitterMinutes = 0;           // 0 = 不抖动；否则在 [0, N] 分钟内随机
     std::string poolSelectBy = "credits";   // credits | roundRobin
     // ===== logging =====
     std::string logLevel = "info";
@@ -65,8 +66,7 @@ struct Config {
 
     bool load(const std::string& explicitPath, std::string& err);
     bool save(std::string& err);            // tmp + 原子替换
-    Json toJson() const;
-    // 解析请求模型名 → 配置（含 alias），找不到返回 nullptr
+    Json toJson() const;    // 解析请求模型名 → 配置（含 alias），找不到返回 nullptr
     const ModelConfig* modelConfig(const std::string& name) const;
     void upsertModel(const ModelConfig& m);
 

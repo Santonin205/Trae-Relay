@@ -3,6 +3,7 @@
 #include "accounts/RequestDevice.h"
 #include "accounts/Saas.h"
 #include "common/Crypto.h"
+#include "common/Settings.h"
 #include "upstream/ModelCatalog.h"
 #include <windows.h>
 #include <wincrypt.h>
@@ -25,6 +26,11 @@ bool autoCheckinEnabled(const Json& row) {
            row.get("accountType",Json("")).asString() != "saas" &&
            row.get("autoCheckin",Json(true)).asBool();
 }
+// 账号当日实际签到时刻：以账号 ID 为种子独立抖动，同一天内固定，各账号不同。
+int accountCheckinMinute(const Json& row, long long day) {
+    return checkinTargetMinute(row.get("id",Json("")).asString(), day);
+}
+
 bool checkinDue(const Json& row, long long day, long long now) {
     if (row.get("accountType",Json("")).asString() == "saas") return false;
     const auto source = row.get("source",Json("")).asString();
@@ -35,6 +41,13 @@ bool checkinDue(const Json& row, long long day, long long now) {
     auto savedDay = row.get("checkinDay",Json(0)).asInt();
     int result = (int)row.get("checkinResult",Json(2)).asInt();
     if (savedDay == day && (result == 0 || result == 1 || result == -2 || result == -3)) return false;
+    if (savedDay != day) {
+        // 当天还没签到：需已过该账号自己的抖动时刻才补签。
+        tm local{};
+        time_t t = (time_t)now;
+        if (localtime_s(&local, &t) != 0) return false;
+        if (local.tm_hour * 60 + local.tm_min < accountCheckinMinute(row, day)) return false;
+    }
     return savedDay != day || row.get("checkinRetryAt",Json(0)).asInt() <= now;
 }
 std::filesystem::path root(){return std::filesystem::u8path(exeDir())/L"auth";}
@@ -127,7 +140,7 @@ std::string source(){std::lock_guard lock(guard);return str(registry,"source");}
 std::string message(){std::lock_guard lock(guard);auto login=webLogin::message();return login.empty()?notice:login;}
 bool busy(){return refreshing||webLogin::busy();}
 std::vector<CredentialRow> rows(){std::lock_guard lock(guard);std::vector<CredentialRow>out;auto accounts=AccountPool::instance().accounts();
-    for(size_t i=0;i<registry["rows"].size();++i){auto&r=registry["rows"][i];if(str(r,"source")!=str(registry,"source"))continue;CredentialRow v;v.id=str(r,"id");v.name=str(r,"name");v.enterprise=str(r,"accountType")=="saas";v.autoCheckin=autoCheckinEnabled(r);v.checkinDay=r.get("checkinDay",Json(0)).asInt();v.checkinResult=(int)r.get("checkinResult",Json(2)).asInt();v.tenantName=str(r,"tenantName");v.enterpriseUsage=r.get("enterpriseUsage",Json::object());v.source=str(r,"source");v.acquired=r.get("acquired",Json(0)).asInt();v.credits=r.get("credits",Json(-1)).asDouble(-1);v.creditTime=r.get("creditTime",Json(0)).asInt();v.creditError=str(r,"creditError");v.enabled=str(registry,"active")==v.id&&!accounts.empty();if(v.enabled){v.enterprise=accounts.front()->auth.isSaas();v.tenantName=accounts.front()->auth.tenantName;v.enterpriseUsage=saas::usage(*accounts.front());v.credits=accounts.front()->credits.load();if(accounts.front()->creditsCheckedAt.load()>v.creditTime){v.creditTime=accounts.front()->creditsCheckedAt.load();v.creditError.clear();}}out.push_back(v);}return out;
+    for(size_t i=0;i<registry["rows"].size();++i){auto&r=registry["rows"][i];if(str(r,"source")!=str(registry,"source"))continue;CredentialRow v;v.id=str(r,"id");v.name=str(r,"name");v.enterprise=str(r,"accountType")=="saas";v.autoCheckin=autoCheckinEnabled(r);v.checkinDay=r.get("checkinDay",Json(0)).asInt();v.checkinResult=(int)r.get("checkinResult",Json(2)).asInt();v.checkinTarget=accountCheckinMinute(r,checkinDay());v.tenantName=str(r,"tenantName");v.enterpriseUsage=r.get("enterpriseUsage",Json::object());v.source=str(r,"source");v.acquired=r.get("acquired",Json(0)).asInt();v.credits=r.get("credits",Json(-1)).asDouble(-1);v.creditTime=r.get("creditTime",Json(0)).asInt();v.creditError=str(r,"creditError");v.enabled=str(registry,"active")==v.id&&!accounts.empty();if(v.enabled){v.enterprise=accounts.front()->auth.isSaas();v.tenantName=accounts.front()->auth.tenantName;v.enterpriseUsage=saas::usage(*accounts.front());v.credits=accounts.front()->credits.load();if(accounts.front()->creditsCheckedAt.load()>v.creditTime){v.creditTime=accounts.front()->creditsCheckedAt.load();v.creditError.clear();}}out.push_back(v);}return out;
 }
 bool discover(std::string& error){std::lock_guard lock(guard);if(str(registry,"source")!="default"){error="请先选择默认目录来源";return false;}bool any=false;
     for(auto&ed:Storage::discoverEditions()){auto a=std::make_shared<Account>();if(!Storage::readAuth(ed.userDir,a->auth,error))continue;a->machineId=Storage::readMachineId(ed.userDir);a->deviceId=Storage::readAhaDeviceId(ed.userDir);a->editionId=ed.id;a->nickname="Trae-"+a->auth.userId.substr(a->auth.userId.size()>4?a->auth.userId.size()-4:0);if(!add(a,"default",error))return false;any=true;}
@@ -181,6 +194,10 @@ bool hasDueCheckin(long long day, long long now) {
     return false;
 }
 
+int checkinTargetMinute(const std::string& id, long long day) {
+    auto s = settings::get();
+    return checkin::targetMinute(s->checkinHour, s->checkinMinute, s->checkinJitterMinutes, id, day);
+}
 int savedCheckinResult(const std::string& id, long long day) {
     std::lock_guard lock(guard);
     int i = find(id);

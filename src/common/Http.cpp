@@ -199,7 +199,7 @@ struct WinHttpCtx {
     }
 
     // 读取解码后的字节数据（追加到 plainBuf）；返回 false = EOF/错误
-    bool pump() {
+    bool pump(DWORD limit = MAXDWORD) {
         if (eof) return false;
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
@@ -211,6 +211,7 @@ struct WinHttpCtx {
             eof = true;
             return false;
         }
+        if (avail > limit) avail = limit;
         std::vector<char> tmp(avail);
         DWORD rd = 0;
         if (!WinHttpReadData(hRequest, tmp.data(), avail, &rd)) {
@@ -309,6 +310,22 @@ bool Stream::readLine(std::string& line) {
     bool ok = p->ctx->readLine(line);
     if (!ok) error = p->ctx->err;
     return ok;
+}
+
+std::string Stream::readBodyPrefix(size_t limit) {
+    auto* p = static_cast<StreamImpl*>(impl);
+    if (!p || !p->ctx) return {};
+    auto& ctx = *p->ctx;
+    const int timeout = ctx.currentTimeout();
+    WinHttpSetTimeouts(ctx.hRequest, 0, 0, timeout, timeout);
+    while (ctx.plainBuf.size() < limit) {
+        const size_t left = limit - ctx.plainBuf.size();
+        if (!ctx.pump(left > MAXDWORD ? MAXDWORD : static_cast<DWORD>(left))) break;
+    }
+    error = ctx.err;
+    std::string result = ctx.plainBuf.substr(0, limit);
+    ctx.plainBuf.erase(0, result.size());
+    return result;
 }
 
 void Stream::close() {

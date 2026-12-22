@@ -8,9 +8,59 @@
 #include <chrono>
 #include <exception>
 #include <map>
+#include <regex>
 #include <thread>
 
 static const char* kSoloHost = "https://trae-api-cn.mchost.guru";
+
+// 错误信息同时进入日志和客户端。仅提取诊断字段，遇到凭据、链接或个人信息时截断。
+static std::string safeSoloDetail(std::string text) {
+    for (char& c : text)
+        if (static_cast<unsigned char>(c) < 32 || c == 127) c = ' ';
+    static const std::regex sensitive(
+        R"(authorization|bearer|cookie|password|secret|api[ _-]?key|token\b|session[ _-]?id|user[ _-]?id|https?://|sk-|eyJ|[a-z0-9_.+-]{1,64}@|[a-z0-9_./+=-]{32}|[0-9]{7}|密钥|令牌|密码)",
+        std::regex::icase);
+    std::smatch match;
+    if (std::regex_search(text, match, sensitive))
+        text = match.prefix().str() + "[已脱敏]";
+    if (text.size() > 320) {
+        size_t end = 320;
+        while (end && (text[end] & 0xc0) == 0x80) --end;
+        text.resize(end);
+        text += "...";
+    }
+    return text;
+}
+
+static std::string soloErrorDetail(http::Stream& stream) {
+    constexpr size_t limit = 4096;
+    const std::string body = stream.readBodyPrefix(limit + 1);
+    std::string detail;
+    Json obj;
+    if (!stream.error.empty()) detail = stream.error;
+    else if (body.empty()) detail = "正文为空";
+    else if (body.size() > limit) detail = "错误正文超过 4096 字节";
+    else if (Json::parse(body, obj)) {
+        const Json* err = obj.find("error");
+        const Json& fields = err && err->isObject() ? *err : obj;
+        for (const char* key : {"code", "error_code", "type", "message", "msg", "detail", "error", "error_description"}) {
+            const Json* v = fields.find(key);
+            if (!v || (!v->isString() && !v->isInt())) continue;
+            if (!detail.empty()) detail += " ";
+            detail += std::string(key) + "=" + (v->isInt() ? v->dump() : v->asString());
+        }
+        if (detail.empty()) detail = "JSON 无错误描述";
+    } else if (body.find_first_of("{[<") != std::string::npos || body.find('\0') != std::string::npos) {
+        detail = "未识别的错误正文";
+    } else {
+        detail = body;
+    }
+
+    const auto* retry = stream.headers.get("Retry-After");
+    static const std::regex retryFormat(R"([0-9]{1,10}|[A-Za-z]{3}, \d\d [A-Za-z]{3} \d{4} \d\d:\d\d:\d\d GMT)");
+    return std::string("Retry-After=") + (!retry ? "缺失" : std::regex_match(*retry, retryFormat) ? *retry : "格式异常")
+        + " " + safeSoloDetail(detail);
+}
 
 // 每个请求使用独立会话，计费接口的会话汇总才能直接归属本次请求。
 static bool readUsageTokens(const Json& object, const char* key, long long& value) {
@@ -343,11 +393,8 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     }
     r.httpStatus = stream->status;
     if (stream->status != 200) {
-        std::string line, errBody;
-        while (stream->readLine(line) && errBody.size() < 800) errBody += line + "\n";
-        r.httpStatus = stream->status;
         r.code = stream->status == 401 ? 1001 : 0;
-        r.error = "solo chat HTTP " + std::to_string(stream->status) + ": " + errBody.substr(0, 400);
+        r.error = "solo chat HTTP " + std::to_string(stream->status) + ": " + soloErrorDetail(*stream);
         return r;
     }
 

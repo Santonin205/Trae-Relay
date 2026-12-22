@@ -30,6 +30,8 @@ struct Stream {
     std::string error;
     // 读一行（不含行尾 CRLF）。返回 false 表示流结束/超时/错误。
     bool readLine(std::string& line);
+    // 按字节读取剩余正文，最多取 limit 字节，不要求以换行符结尾。
+    std::string readBodyPrefix(size_t limit);
     void close();
     ~Stream() { close(); }
 

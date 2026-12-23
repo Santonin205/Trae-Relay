@@ -33,9 +33,11 @@ void WindowController::layoutModelSettings() {
 }
 
 void WindowController::createModelControls() {
-    makeControl(pageStatus_, L"",
-                WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL,
-                IDC_CB_MODEL);
+    HWND combo = makeControl(pageStatus_, L"",
+                             WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL,
+                             IDC_CB_MODEL);
+    // Windows 默认会把下拉列表撑到 30 行，改为 8 行后由原生滚动条浏览其余模型。
+    SendMessageW(combo, CB_SETMINVISIBLE, 8, 0);
     makeControl(pageStatus_, L"轻", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF0);
     makeControl(pageStatus_, L"高", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF1);
     makeControl(pageStatus_, L"极高", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF2);

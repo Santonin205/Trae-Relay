@@ -146,6 +146,24 @@ void comboLabel(HWND hwnd, Canvas& canvas, int index, R bounds, COLORREF color) 
     }
     canvas.text(text, bounds, controlFontId(GetDlgCtrlID(hwnd)), color);
 }
+
+// 每格只滚一行，小于一格的输入累计到下次，绘制和选择仍由原生列表处理。
+LRESULT CALLBACK modelListSubclass(HWND list, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR remainder) {
+    if (msg == WM_MOUSEWHEEL) {
+        int delta = static_cast<short>(remainder) + GET_WHEEL_DELTA_WPARAM(wp);
+        SetWindowSubclass(list, modelListSubclass, id, delta % WHEEL_DELTA);
+        int lines = delta / WHEEL_DELTA;
+        if (lines) {
+            int top = static_cast<int>(SendMessageW(list, LB_GETTOPINDEX, 0, 0));
+            SendMessageW(list, LB_SETTOPINDEX, std::max(0, top - lines), 0);
+        }
+        return 0;
+    }
+    if (msg == WM_SHOWWINDOW && !wp) SetWindowSubclass(list, modelListSubclass, id, 0);
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(list, modelListSubclass, id);
+    return DefSubclassProc(list, msg, wp, lp);
+}
+
 void paintCombo(HWND hwnd, HDC destination) {
     RECT pixels{};
     GetClientRect(hwnd, &pixels);
@@ -188,6 +206,12 @@ void paintEdit(HWND hwnd, HDC destination) {
 LRESULT CALLBACK inputSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     auto kind = static_cast<Ck>(data);
     const int controlId = GetDlgCtrlID(hwnd);
+    if (controlId == IDC_CB_MODEL && msg == WM_MOUSEWHEEL) {
+        COMBOBOXINFO info{sizeof(info)};
+        if (SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) && GetComboBoxInfo(hwnd, &info))
+            SendMessageW(info.hwndList, msg, wp, lp);
+        return 0;
+    }
     if (kind == Ck::Edit && controlId >= IDC_CRED_NAME && controlId < IDC_CRED_NAME + CRED_PAGE_SIZE) {
         if (msg == WM_GETDLGCODE && lp) {
             const auto* key = reinterpret_cast<const MSG*>(lp);
@@ -254,7 +278,10 @@ HWND makeControl(HWND parent, const wchar_t* text, DWORD style, int id) {
     if (def->kind == Ck::Combo) {
         SetWindowLongPtrW(control, GWL_STYLE, GetWindowLongPtrW(control, GWL_STYLE) & ~WS_BORDER);
         COMBOBOXINFO info{sizeof(info)};
-        if (GetComboBoxInfo(control, &info)) SetWindowTheme(info.hwndList, L"Explorer", nullptr);
+        if (GetComboBoxInfo(control, &info)) {
+            SetWindowTheme(info.hwndList, L"Explorer", nullptr);
+            if (id == IDC_CB_MODEL) SetWindowSubclass(info.hwndList, modelListSubclass, 1, 0);
+        }
         sizeCombo(control);
     }
     if (def->kind == Ck::Combo || def->kind == Ck::Edit || label)

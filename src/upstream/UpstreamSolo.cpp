@@ -1,4 +1,4 @@
-// UpstreamSolo.cpp - 通道 C：/api/agent/v3/llm_utils_chat（solo_work_lite 纯文本）
+// UpstreamSolo.cpp - /api/ide/v2/llm_raw_chat：结构化历史、多模态和原生工具调用
 #include "upstream/Upstream.h"
 #include "accounts/AccountPool.h"
 #include "common/Crypto.h"
@@ -254,8 +254,8 @@ static Json soloMessages(const std::vector<ChatMessage>& input) {
                     text.push_back(part);
             }
             if (!images.empty()) {
-                // llm_utils_chat 不向模型传递 tool.content 中的图片；
-                // 改用用户图片消息承载，并明确其工具来源，避免当作用户新指令。
+                // 沿用已验证的工具图片转换：用用户图片消息承载，
+                // 并明确其工具来源，避免当作用户新指令。
                 const auto name = toolNames.find(m.toolCallId);
                 Json source = Json::object();
                 source.set("tool_call_id", Json(callId));
@@ -336,33 +336,24 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     // 个人账号按请求隔离计费归属；企业账号保持原有双 UUID 行为。
     body.set("conversation_id", Json(personalAccount ? sessionId : crypto::genUuid()));
     body.set("messages", soloMessages(req.messages));
-    // 模型目录只保留 get_detail_param 的 IDE 主目录档案，function 固定
-    // chat_v3 / solo_agent，不再有 solo_work_lite / builder_v3 回退。
-    bool ideChat = caps.ideChatCapable;
-    std::string ideFunction = caps.ideFunction.empty() ? "chat_v3" : caps.ideFunction;
-    body.set("function", Json(ideChat ? ideFunction : "chat_v3"));
+    // Raw v2 的 function 通过请求头传递，模型名使用详情目录中的原生档案。
+    const std::string ideFunction = caps.ideFunction.empty() ? "chat_v3" : caps.ideFunction;
     body.set("stream", Json(true));
     body.set("config_name", Json(configName));
-    // Max / 1M 上下文：切换到目录中的 __max 档案模型名，并声明大上下文窗口。
+    // Raw v2：普通模式为 0，Max 为 2；上下文容量由 __dev / __max 档案决定。
     std::string upstreamModel = caps.modelName;
-    if (req.maxMode) {
-        if (!caps.maxModelName.empty()) upstreamModel = caps.maxModelName;
-        body.set("mode_type", Json(1));
-        long long cw = req.maxContextWindow > 0 ? req.maxContextWindow : 1000000;
-        body.set("context_window_size", Json(cw));
-        LOG_I("Max 模式：config=%s model=%s context_window_size=%lld",
-              configName.c_str(), upstreamModel.c_str(), cw);
-    }
-    body.set("model", Json(ideChat && !upstreamModel.empty() ? upstreamModel : configName));
-    body.set("model_name", Json(ideChat && !upstreamModel.empty() ? upstreamModel : configName));
+    if (req.maxMode && !caps.maxModelName.empty()) upstreamModel = caps.maxModelName;
+    body.set("mode_type", Json(req.maxMode ? 2 : 0));
+    body.set("model_name", Json(upstreamModel.empty() ? configName : upstreamModel));
     body.set("config_source", Json(caps.configSource));
     body.set("is_custom_model", Json(false));
-    body.set("provider", Json(caps.provider));
-    // Trae 原生思考档位：官方请求体使用顶层 reasoning_effort 字段。
+    // Raw v2 使用 reasoning_effort_level，继续透传现有档位设置。
     if (!req.reasoningEffort.empty()) {
-        body.set("reasoning_effort", Json(req.reasoningEffort));
-        LOG_I("原生思考档位：effort=%s source=reasoning_effort", req.reasoningEffort.c_str());
+        body.set("reasoning_effort_level", Json(req.reasoningEffort));
     }
+    LOG_I("Raw v2：config=%s model=%s function=%s mode_type=%d effort=%s",
+          configName.c_str(), upstreamModel.c_str(), ideFunction.c_str(),
+          req.maxMode ? 2 : 0, req.reasoningEffort.c_str());
     // 原生 function calling：tools[].function.parameters 上游要求为 JSON
     // 字符串（OpenAI 为对象）；工具调用以 tool_calls 增量事件返回。
     if (!req.tools.empty()) {
@@ -382,9 +373,11 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     }
 
     http::Headers hd = ideHeaders(acc, cfg->ideVersion, cfg->ideVersionCode, true);
+    hd.set("X-Ide-Function", ideFunction);
+    hd.set("X-App-Function", ideFunction);
     std::string host;
     { std::lock_guard lock(acc.refreshMtx); host = acc.auth.isSaas() ? acc.auth.host : kSoloHost; }
-    auto stream = http::openStream("POST", host + "/api/agent/v3/llm_utils_chat",
+    auto stream = http::openStream("POST", host + "/api/ide/v2/llm_raw_chat",
                                    hd, body.dump(), cfg->firstEventTimeoutSec * 1000,
                                    cfg->upstreamTimeoutSec * 1000);
     if (!stream || stream->status == 0) {
@@ -394,7 +387,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     r.httpStatus = stream->status;
     if (stream->status != 200) {
         r.code = stream->status == 401 ? 1001 : 0;
-        r.error = "solo chat HTTP " + std::to_string(stream->status) + ": " + soloErrorDetail(*stream);
+        r.error = "raw chat v2 HTTP " + std::to_string(stream->status) + ": " + soloErrorDetail(*stream);
         return r;
     }
 
@@ -545,7 +538,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
                     }
                 }
             }
-            // llm_utils_chat 的 content / response 都是增量；重复片段也是正文，
+            // Raw v2 的 content / response 都是增量；重复片段也是正文，
             // 不能按累计快照去重（例如连续两个 /my 必须原样保留）。
             const Json* txt = data.find("content");
             if (txt && txt->isString() && !txt->asString().empty()) {

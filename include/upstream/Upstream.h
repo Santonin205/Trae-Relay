@@ -1,4 +1,4 @@
-// Upstream.h - 上游 solo 通道：归一化请求/事件流、请求头构造、能力 clamp
+// Upstream.h - 上游 Raw v2 通道：归一化请求/事件流、请求头构造、能力 clamp
 #pragma once
 #include <functional>
 #include <memory>
@@ -131,7 +131,7 @@ struct ModelCaps {
     bool present = false;                       // 是否在模型表中找到
     bool vision = false;                        // 支持图片输入（多模态）
     bool ideChatCapable = false;                // IDE 详情目录可用
-    std::string ideFunction;                    // chat_v3 / builder_v3
+    std::string ideFunction;                    // 原生档案对应的 chat_v3 / solo_agent 等 function
     std::string maxModelName;                   // get_detail_param 中 __max 档案的 model_name（Max 模式使用）
     // 计费倍率（来自 display_contact_config，0 = 上游未给）：
     double rateBase = 0;                        // consumption_rate.data.rate 基础倍率
@@ -173,7 +173,7 @@ struct UpRequest {
     std::vector<ChatMessage> messages;
     std::vector<ToolDef> tools;           // 归一化工具声明
     bool stream = true;
-    std::string reasoningEffort;          // "" = 不设置；非空时透传 Trae 原生 reasoning_effort
+    std::string reasoningEffort;          // "" = 不设置；非空时透传 Raw v2 reasoning_effort_level
     bool maxMode = false;                 // Max / 1M 上下文
     long long maxContextWindow = 0;       // Max 上下文窗口值
 };
@@ -205,10 +205,10 @@ struct UpResult {
 http::Headers ideHeaders(const Account& acc, const std::string& ideVersion,
                          const std::string& ideVersionCode, bool sse, const char* appId = nullptr);
 
-// solo 通道实现（UpstreamSolo.cpp）
+// Raw v2 通道实现（UpstreamSolo.cpp）
 UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink);
 
-// 固定走 solo 通道；401/1001 时刷新令牌重试一次
+// 固定走 Raw v2 通道；401/1001 时刷新令牌重试一次
 UpResult upstreamDispatch(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink);
 void logRequestFailure(const char* endpoint, const std::string& model, const Account& acc, const UpResult& result);
 

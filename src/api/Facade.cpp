@@ -34,7 +34,7 @@ bool resolveSettings(Account& acc, const std::string& requested, const std::stri
     rs.displayName = (mc && !mc->displayName.empty()) ? mc->displayName : caps.displayName;
 
     // ===== Trae 原生思考强度 =====
-    // 档位只作为 reasoning_effort 透传给上游，不改写 system 消息。
+    // 档位经 Raw v2 的 reasoning_effort_level 透传，不改写 system 消息。
     std::string wantEffort = effortOverride;
     if (wantEffort.empty() && mc && !mc->reasoningEffort.empty()) wantEffort = mc->reasoningEffort;
     if (wantEffort.empty() && (!mc || mc->reasoningEffort.empty())) wantEffort = cfg->defaultReasoningEffort;

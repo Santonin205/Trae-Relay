@@ -34,6 +34,8 @@ http::Headers ideHeaders(const Account& acc, const std::string& ideVersion,
     h.set("x-device-type", "windows");
     h.set("x-os-version", "Windows 11 Pro");
     h.set("x-system-type", "Windows");
+    h.set("Request-Traffic-Type", "prod");
+    h.set("X-Plugin-Channel", "desktop");
     h.set("Accept", sse ? "text/event-stream" : "application/json");
     h.set("Connection", "keep-alive");
     return h;
@@ -182,13 +184,12 @@ void logRequestFailure(const char* endpoint, const std::string& model, const Acc
           endpoint, model.c_str(), acc.nickname.c_str(), r.httpStatus, r.code, reason.c_str());
 }
 
-// 固定使用 SOLO 通道（/api/agent/v3/llm_utils_chat，chat_v3 主目录模型；
-// 原生 function calling、思考档位前缀注入、Max/1M 上下文均在该通道实现）。
+// 固定使用 Raw v2 通道（/api/ide/v2/llm_raw_chat），沿用完整历史和原生工具调用。
 UpResult upstreamDispatch(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink) {
     UpResult r = upstreamSolo(req, acc, caps, sink);
     // 认证失败 → 刷新令牌后重试一次（握手期失败，尚未向下游发出事件）
     if (!r.ok && !r.clientAborted && (r.code == 1001 || r.httpStatus == 401)) {
-        LOG_W("solo 认证失败，刷新令牌后重试: %s", r.error.c_str());
+        LOG_W("Raw v2 认证失败，刷新令牌后重试: %s", r.error.c_str());
         AccountPool::instance().ensureFreshToken(acc);
         r = upstreamSolo(req, acc, caps, sink);
     }

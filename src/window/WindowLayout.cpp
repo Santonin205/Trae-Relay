@@ -87,6 +87,8 @@ void WindowController::destroyUi() {
     KillTimer(hwnd_, kTimerSavedHint);
     KillTimer(hwnd_, kTimerCreditsHint);
     KillTimer(hwnd_, kTimerApiKeyHint);
+    KillTimer(hwnd_, kTimerModelCopied);
+    setChecked(IDC_BTN_COPYMODEL, false);
     if (endpointTooltips_) {
         DestroyWindow(endpointTooltips_);
         endpointTooltips_ = nullptr;

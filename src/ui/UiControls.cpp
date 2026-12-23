@@ -37,6 +37,7 @@ constexpr CtrlDef kCtrlDefs[] = {
     { IDC_BTN_CREDITS, Ck::Btn, FBody, PAGE_STATUS },
     { IDC_BTN_CHECKIN, Ck::PrimaryBtn, FBody, PAGE_STATUS },
     { IDC_CB_MODEL, Ck::Combo, FValue, PAGE_STATUS, modelComboBox },
+    { IDC_BTN_COPYMODEL, Ck::Btn, FBody, PAGE_STATUS, nullptr, ButtonIcon::Copy },
     { IDC_BTN_EFF0, Ck::EffortBtn, FBody, PAGE_STATUS },
     { IDC_BTN_EFF1, Ck::EffortBtn, FBody, PAGE_STATUS },
     { IDC_BTN_EFF2, Ck::EffortBtn, FBody, PAGE_STATUS },
@@ -357,6 +358,11 @@ void drawOwnerButton(const DRAWITEMSTRUCT* item, ButtonState state) {
             {cx - direction * 3, cy + 6}
         };
         canvas.polyline(arrow, 3, disabled ? C_DISABLED_ARROW : C_MUTED, 1.5f);
+    }
+    else if (def->icon == ButtonIcon::Copy && state.checked) {
+        const float x = box.w * 0.5f, y = box.h * 0.5f;
+        const Point tick[] = {{x - 7, y}, {x - 2, y + 5}, {x + 7, y - 5}};
+        canvas.polyline(tick, 3, C_ACCENT, 2);
     }
     else if (def->icon != ButtonIcon::None) canvas.icon(def->icon, box, text);
     else canvas.text(label, box, def->font, text, {TextAlign::Center});

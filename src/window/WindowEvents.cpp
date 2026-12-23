@@ -12,6 +12,23 @@ namespace ui {
 using namespace visual;
 
 namespace {
+bool copyText(HWND owner, const std::wstring& text) {
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!memory) return false;
+    void* dest = GlobalLock(memory);
+    if (!dest) { GlobalFree(memory); return false; }
+    memcpy(dest, text.c_str(), bytes);
+    GlobalUnlock(memory);
+    bool copied = false;
+    if (OpenClipboard(owner)) {
+        copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+        CloseClipboard();
+    }
+    if (!copied) GlobalFree(memory);
+    return copied;
+}
+
 void releaseCredentialNameFocus(HWND page, HWND target) {
     HWND focused = GetFocus();
     if (!focused || !page || GetParent(focused) != page) return;
@@ -211,7 +228,7 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (def) {
                 if (def->kind == Ck::NavTab) state.selected = def->page == activePage_;
                 else if (def->kind == Ck::EffortBtn) state.selected = effortFromId(id) == effort_;
-                else if (def->kind == Ck::Check) state.checked = isChecked(id);
+                else if (def->kind == Ck::Check || id == IDC_BTN_COPYMODEL) state.checked = isChecked(id);
                 else if (def->kind == Ck::PagerSlot) {
                     const bool credential = def->page == PAGE_CREDENTIALS;
                     int page = credential ? credentialSlotPage_[id - IDC_CRED_SLOT0] : pagerSlotPage_[id - IDC_PAGER_SLOT0];
@@ -245,19 +262,12 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 loadUsagePage();
             }
         }
-        else if ((id == IDC_BTN_COPYURL || id == IDC_BTN_COPY) && code == BN_CLICKED) {
+        else if (id == IDC_BTN_COPYMODEL && code == BN_CLICKED) {
+            const auto model = selectedModelName();
+            showModelCopied(!model.empty() && copyText(hwnd, toWide(model)));
+        } else if ((id == IDC_BTN_COPYURL || id == IDC_BTN_COPY) && code == BN_CLICKED) {
             if (id == IDC_BTN_COPY && !applyApiKeyEdit(hwnd)) return 0;
-            std::wstring payload = id == IDC_BTN_COPYURL ? baseUrlText() : toWide(cfg.apiKey);
-            if (OpenClipboard(hwnd)) {
-                EmptyClipboard();
-                HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (payload.size() + 1) * sizeof(wchar_t));
-                if (memory) {
-                    memcpy(GlobalLock(memory), payload.c_str(), (payload.size() + 1) * sizeof(wchar_t));
-                    GlobalUnlock(memory);
-                    SetClipboardData(CF_UNICODETEXT, memory);
-                }
-                CloseClipboard();
-            }
+            copyText(hwnd, id == IDC_BTN_COPYURL ? baseUrlText() : toWide(cfg.apiKey));
         } else if (id == IDC_BTN_RESETKEY && code == BN_CLICKED) {
             if (saveApiKeySettings(hwnd, crypto::genApiKey(), cfg.allowAnyApiKey))
                 showApiKeyHint(hwnd, L"新密钥已生成");
@@ -306,6 +316,10 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         return 0;
     }
     case WM_TIMER:
+        if (wp == kTimerModelCopied) {
+            showModelCopied(false);
+            return 0;
+        }
         if (wp == kTimerApiKeyHint) {
             KillTimer(hwnd, kTimerApiKeyHint);
             setControlText(GetDlgItem(pageStatus_, IDC_ST_KEYHINT), L"");

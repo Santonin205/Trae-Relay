@@ -25,6 +25,7 @@ void WindowController::paintModelSettings(Canvas& dc, int width) {
 void WindowController::layoutModelSettings() {
     int width = logicalWidth(pageStatus_);
     placeField(pageStatus_, IDC_CB_MODEL);
+    place(pageStatus_, GetDlgItem(pageStatus_, IDC_BTN_COPYMODEL), { width - 92, 446, 32, 32 });
     place(pageStatus_, GetDlgItem(pageStatus_, IDC_BTN_EFF0), { 60, 514, 84, 34 });
     place(pageStatus_, GetDlgItem(pageStatus_, IDC_BTN_EFF1), { 152, 514, 84, 34 });
     place(pageStatus_, GetDlgItem(pageStatus_, IDC_BTN_EFF2), { 244, 514, 84, 34 });
@@ -38,6 +39,7 @@ void WindowController::createModelControls() {
                              IDC_CB_MODEL);
     // Windows 默认会把下拉列表撑到 30 行，改为 8 行后由原生滚动条浏览其余模型。
     SendMessageW(combo, CB_SETMINVISIBLE, 8, 0);
+    makeControl(pageStatus_, L"复制模型 ID", WS_VISIBLE | WS_DISABLED | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_COPYMODEL);
     makeControl(pageStatus_, L"轻", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF0);
     makeControl(pageStatus_, L"高", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF1);
     makeControl(pageStatus_, L"极高", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_EFF2);
@@ -65,6 +67,13 @@ std::string WindowController::selectedModelName() {
     return (*modelCatalogCaps_)[sel].configName;
 }
 
+void WindowController::showModelCopied(bool copied) {
+    if (copied) SetTimer(hwnd_, kTimerModelCopied, 1500, nullptr);
+    else KillTimer(hwnd_, kTimerModelCopied);
+    setChecked(IDC_BTN_COPYMODEL, copied);
+    InvalidateRect(GetDlgItem(pageStatus_, IDC_BTN_COPYMODEL), nullptr, FALSE);
+}
+
 bool WindowController::refreshModelSettings(HWND) {
     HWND combo = GetDlgItem(pageStatus_, IDC_CB_MODEL);
     if (!combo) return false;
@@ -73,6 +82,7 @@ bool WindowController::refreshModelSettings(HWND) {
     if (!snapshot) {
         ComboBox_ResetContent(combo);
         modelCatalogCaps_.reset();
+        enableControl(GetDlgItem(pageStatus_, IDC_BTN_COPYMODEL), false);
         // 目录从未拉取成功：下拉给占位提示，后台异步拉取（绝不阻塞 UI 线程）
         if (ComboBox_GetCount(combo) == 0) {
             setControlText(GetDlgItem(pageStatus_, IDC_ST_MODELHINT), L"模型目录加载中…");
@@ -152,6 +162,8 @@ void WindowController::loadModelSelection(HWND) {
     int sel = ComboBox_GetCurSel(GetDlgItem(pageStatus_, IDC_CB_MODEL));
     const ModelCaps* caps = modelCatalogCaps_ && sel >= 0 && sel < (int)modelCatalogCaps_->size()
         ? &(*modelCatalogCaps_)[sel] : nullptr;
+    if (isChecked(IDC_BTN_COPYMODEL)) showModelCopied(false);
+    enableControl(GetDlgItem(pageStatus_, IDC_BTN_COPYMODEL), caps && !caps->configName.empty());
     auto& cfg = Config::instance();
     const ModelConfig* model = caps ? cfg.modelConfig(caps->configName) : nullptr;
     const auto& want = model && !model->reasoningEffort.empty()

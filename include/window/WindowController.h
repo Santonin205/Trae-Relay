@@ -25,7 +25,7 @@ private:
     static constexpr UINT WM_APP_TRAY = WM_APP + 1;
     static constexpr UINT WM_APP_CHECKIN_DONE = WM_APP + 2;
     static constexpr UINT WM_APP_CREDITS_DONE = WM_APP + 3;
-    enum Timers { kTimerSecond = 1, kTimerSavedHint, kTimerCreditsHint = 4, kTimerApiKeyHint };
+    enum Timers { kTimerSecond = 1, kTimerSavedHint, kTimerCreditsHint = 4, kTimerApiKeyHint, kTimerModelCopied };
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK pageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     bool snapshotMode_ = false;
@@ -140,6 +140,7 @@ private:
     void createModelControls();
     std::wstring modelRateLabel(const RateView& v);
     std::string selectedModelName();
+    void showModelCopied(bool copied);
     bool refreshModelSettings(HWND);
     void applyModelSettings(int changedId);
     void loadModelSelection(HWND);

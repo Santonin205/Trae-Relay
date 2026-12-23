@@ -28,6 +28,7 @@ inline constexpr int IDC_BTN_EFF0 = 1201;
 inline constexpr int IDC_BTN_EFF1 = 1202;
 inline constexpr int IDC_BTN_EFF2 = 1203;
 inline constexpr int IDC_CHK_MAX = 1205;
+inline constexpr int IDC_BTN_COPYMODEL = 1206;
 inline constexpr int IDC_ST_MODELHINT = 1211;
 // Preferences
 inline constexpr int IDC_ED_PORT = 1300;

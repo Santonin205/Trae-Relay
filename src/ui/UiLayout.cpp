@@ -37,7 +37,7 @@ R endpointCard(int width) { return { 40, 240, width - 80, 144 }; }
 R modelSettingsCard(int width) { return { 40, 400, width - 80, 164 }; }
 R baseUrlBox(int width) { return { 108, 285, width - 212, FieldMetrics::height }; }
 R apiKeyBox(int width) { return { 108, 331, width - 344, FieldMetrics::height }; }
-R modelComboBox(int width) { return { 60, 447, width - 120, FieldMetrics::height }; }
+R modelComboBox(int width) { return { 60, 447, width - 164, FieldMetrics::height }; }
 R portBox(int) { return { 240, 129, 90, FieldMetrics::height }; }
 R hourBox(int) { return { 440, 405, 52, FieldMetrics::height }; }
 R minuteBox(int) { return { 528, 405, 52, FieldMetrics::height }; }

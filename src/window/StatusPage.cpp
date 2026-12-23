@@ -152,6 +152,7 @@ void WindowController::createStatusControls() {
     makeControl(pageStatus_, L"复制密钥", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_COPY);
     makeControl(pageStatus_, L"重新生成", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY, IDC_BTN_RESETKEY);
     updateApiKeyControls(pageStatus_, cfg.allowAnyApiKey);
+    createModelControls();
     endpointTooltips_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
         WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
         CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -168,11 +169,11 @@ void WindowController::createStatusControls() {
         };
         addTip(IDC_BTN_COPYURL, L"复制地址");
         addTip(IDC_BTN_COPY, L"复制密钥");
+        addTip(IDC_BTN_COPYMODEL, L"复制模型 ID");
         addTip(IDC_BTN_RESETKEY, L"重新生成密钥");
         addTip(IDC_ED_APIKEY, L"可自定义密钥，移开焦点后自动保存并生效");
         addTip(IDC_CHK_ANYKEY, L"开启后不校验请求密钥，可使用任意 Key 或不填写；关闭后校验已保存的密钥");
     }
-    createModelControls();
 }
 
 void WindowController::showApiKeyHint(HWND hwnd, const std::wstring& text) {

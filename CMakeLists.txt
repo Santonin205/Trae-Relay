@@ -33,6 +33,7 @@ set(TRAE_SOURCES
     ${SRC}/window/WindowTray.cpp
     ${SRC}/ui/Dpi.cpp
     ${SRC}/ui/UiControls.cpp
+    ${SRC}/ui/ModelPicker.cpp
     ${SRC}/ui/UiDrawing.cpp
     ${SRC}/ui/UiLayout.cpp
     ${SRC}/ui/UiUsageTable.cpp

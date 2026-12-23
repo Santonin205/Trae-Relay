@@ -89,6 +89,7 @@ void invalidateField(HWND page, HWND control);
 void measureControl(HWND parent, MEASUREITEMSTRUCT* measure);
 LRESULT colorControl(UINT message, HDC dc, HWND control, HBRUSH canvas, HBRUSH surface);
 void drawOwnerCombo(const DRAWITEMSTRUCT* item);
+void installModelPicker(HWND combo);
 // 纯视觉状态：渲染器不读取页码、配置、服务或全局控件状态。
 struct ButtonState { bool selected = false; bool checked = false; };
 void drawOwnerButton(const DRAWITEMSTRUCT* item, ButtonState state);

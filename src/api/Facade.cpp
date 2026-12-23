@@ -29,7 +29,6 @@ bool resolveSettings(Account& acc, const std::string& requested, const std::stri
         return false;
     }
     const ModelConfig* mc = cfg->modelConfig(caps.configName);
-    rs.requested = requested;
     rs.configName = caps.configName;
     rs.displayName = (mc && !mc->displayName.empty()) ? mc->displayName : caps.displayName;
 
@@ -38,7 +37,6 @@ bool resolveSettings(Account& acc, const std::string& requested, const std::stri
     std::string wantEffort = effortOverride;
     if (wantEffort.empty() && mc && !mc->reasoningEffort.empty()) wantEffort = mc->reasoningEffort;
     if (wantEffort.empty() && (!mc || mc->reasoningEffort.empty())) wantEffort = cfg->defaultReasoningEffort;
-    rs.effortWant = wantEffort;
     rs.effort = clampEffort(caps, wantEffort);
     if (rs.effort.empty() && !wantEffort.empty()) {
         LOG_W("R5 未生效：模型 %s 不支持档位 %s（模型表 options 为空或不匹配）",
@@ -51,9 +49,7 @@ bool resolveSettings(Account& acc, const std::string& requested, const std::stri
         wantMax = mc ? mc->isMaxMode : cfg->defaultIsMaxMode;
         if (wantMax == 0 && (!mc || !mc->present)) wantMax = cfg->defaultIsMaxMode;
     }
-    long long wantWindow = mc ? mc->maxContextWindow : 0;
-    if (!wantWindow) wantWindow = cfg->defaultMaxContextWindow;
-    rs.maxMode = clampMaxMode(caps, wantMax != 0, wantWindow, rs.window);
+    rs.maxMode = wantMax != 0 && caps.maxMode;
     return true;
 }
 
@@ -200,19 +196,13 @@ void upstreamErrorType(const UpResult& r, int& httpStatus, std::string& type) {
 }
 
 UpResult runChatPipeline(Account& acc, ModelCaps& caps, const ResolvedSettings& rs,
-                         std::vector<ChatMessage> messages, std::vector<ToolDef> tools,
+                         const std::vector<ChatMessage>& messages, const std::vector<ToolDef>& tools,
+                         const std::string& instructions,
                          const UpSink& sink) {
     // 单轮上游请求：所有工具（含 web_search 等任何函数名）都作为普通函数
     // 透传给上游；模型返回 tool_calls 后本轮即结束，交给客户端执行，
     // 反代不拦截、不本地执行、不自动续跑。
-    UpRequest rq;
-    rq.model = caps.configName;
-    rq.messages = std::move(messages);
-    rq.tools = std::move(tools);
-    rq.stream = true;
-    rq.reasoningEffort = rs.effort;
-    rq.maxMode = rs.maxMode;
-    rq.maxContextWindow = rs.window;
+    const UpRequest rq{caps.configName, messages, tools, instructions, rs.effort, rs.maxMode};
 
     // 原生 function calling 已由上游归一成完整 ToolCall 事件。
     // 正文与思考中的协议示例属于普通内容，不能据此猜测或执行工具调用。
@@ -352,15 +342,15 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
                     cm.content += tx;
                     MessagePart mp;
                     mp.type = MessagePart::Text;
-                    mp.text = tx;
-                    parts.push_back(mp);
+                    mp.text = std::move(tx);
+                    parts.push_back(std::move(mp));
                 } else {
                     std::string url;
                     if (partImageUrl(part, url)) {
                         MessagePart mp;
                         mp.type = MessagePart::Image;
-                        mp.url = url;
-                        parts.push_back(mp);
+                        mp.url = std::move(url);
+                        parts.push_back(std::move(mp));
                         hasImage = true;
                     }
                 }
@@ -388,7 +378,7 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
             cm.toolCallId = m.get("tool_call_id", Json("")).asString();
             cm.toolName = m.get("name", Json("")).asString();
         }
-        messages.push_back(cm);
+        messages.push_back(std::move(cm));
     }
     // 工具
     std::vector<ToolDef> tools;
@@ -481,7 +471,7 @@ static void handleChatCompletions(const HttpRequest& req, HttpResponseWriter& w)
     // 使用记录计时：从发起上游请求起算（含工具循环）
     const auto usageStart = std::chrono::steady_clock::now();
     UpResult r = runChatPipeline(
-        *acc, caps, rs, messages, tools,
+        *acc, caps, rs, messages, tools, {},
         [&](const UpEvent& e) -> bool {
             // 记录
             if (e.type == UpEvent::Text) {
@@ -695,7 +685,7 @@ static void handleModels(const HttpRequest& req, HttpResponseWriter& w) {
     auto cfg = settings::get();
     Json data = Json::array();
     long long now = (long long)time(nullptr);
-    for (auto& c : all) {
+    if (all) for (const auto& c : *all) {
         const ModelConfig* mc = cfg->modelConfig(c.configName);
         if (mc && mc->present && !mc->enabled) continue;
         Json m = Json::object();

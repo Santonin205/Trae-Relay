@@ -41,32 +41,20 @@ http::Headers ideHeaders(const Account& acc, const std::string& ideVersion,
     return h;
 }
 
-// ---------- R5 / R6 clamp（用户意愿 × 模型能力） ----------
-// Trae 当前模型目录原生档位为 low/high/extra_high。
-std::string normalizeEffortValue(std::string v) {
-    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return (char)tolower(c); });
-    return v;
-}
-
+// 界面和请求共用同一份目录。轻档在不同模型中可能叫 light 或 low。
 std::string clampEffort(const ModelCaps& caps, const std::string& wantRaw) {
-    if (wantRaw.empty()) {
-        // 跟随模型 default_level
-        if (!caps.effortDefault.empty() && caps.supportThinking)
-            return normalizeEffortValue(caps.effortDefault);
-        return "";
-    }
-    if (!caps.supportThinking) return ""; // 模型表没有思考配置 → 不生效
-    std::string want = normalizeEffortValue(wantRaw);
-    auto hasOption = [&](const std::string& target) {
-        for (auto& o : caps.effortOptions)
-            if (normalizeEffortValue(o) == target) return true;
-        for (auto& o : caps.effortOptionsExt)
-            if (normalizeEffortValue(o) == target) return true;
-        return false;
+    if (!caps.supportThinking) return {};
+    std::string want = wantRaw.empty() ? caps.effortDefault : wantRaw;
+    if (want.empty()) return {};
+    std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)tolower(c); });
+    auto supported = [&](const std::string& level) {
+        return std::find(caps.effortOptions.begin(), caps.effortOptions.end(), level) != caps.effortOptions.end()
+            || std::find(caps.effortOptionsExt.begin(), caps.effortOptionsExt.end(), level) != caps.effortOptionsExt.end();
     };
-    if (!caps.effortOptions.empty() || !caps.effortOptionsExt.empty())
-        return hasOption(want) ? want : ""; // 不在 options 中 → 绝不透传
-    return "";
+    if (supported(want)) return want;
+    if (want == "low" && supported("light")) return "light";
+    if (want == "light" && supported("low")) return "low";
+    return {};
 }
 
 // ---------- 实时计费倍率（会员身份 × 闲时窗口） ----------
@@ -133,46 +121,6 @@ RateView modelRateView(const ModelCaps& c, int payIdentity) {
     return v;
 }
 
-bool clampMaxMode(const ModelCaps& caps, bool want, long long cfgWindow, long long& outWindow) {
-    if (!want || !caps.maxMode) {
-        outWindow = caps.cwDefault > 0 ? caps.cwDefault : 200000;
-        return false;
-    }
-    // 在 caps.cwMax 中取 ≤ cfgWindow 的合法值；cfgWindow==0 取最大
-    long long best = 0;
-    if (!caps.cwMax.empty()) {
-        best = caps.cwMax[0];
-        for (auto v : caps.cwMax) {
-            if (cfgWindow > 0 ? (v <= cfgWindow && v > best) : (v > best)) best = v;
-        }
-    }
-    if (best <= 0) best = 1000000;
-    outWindow = best;
-    return true;
-}
-
-// ---------- 快照 → 增量（累计快照语义） ----------
-// 返回 true 表示有增量；delta 为增量文本。快照比旧值短 → 丢弃帧。
-bool snapshotDelta(std::string& last, const std::string& snap, std::string& delta, bool allowReplace) {
-    if (snap.empty()) return false;
-    if (!last.empty() && snap.size() >= last.size() && snap.compare(0, last.size(), last) == 0) {
-        if (snap.size() == last.size()) return false;
-        std::string d = snap.substr(last.size());
-        // 尾部停在半个字符上时先不发出，等下一帧补齐，
-        // 保证任何一帧文本都是完整的 UTF-8 字符序列。
-        size_t cut = utf8SafeCut(d, d.size());
-        if (cut == 0) return false;
-        size_t keep = last.size() + cut;
-        delta.assign(d, 0, cut);
-        last.assign(snap, 0, keep);
-        return true;
-    }
-    // 不以旧值为前缀
-    if (!allowReplace && snap.size() < last.size()) return false; // 思考快照变短 → 丢弃
-    delta = snap;
-    last = snap;
-    return true;
-}
 
 // ---------- 通道调度 ----------
 void logRequestFailure(const char* endpoint, const std::string& model, const Account& acc, const UpResult& r) {

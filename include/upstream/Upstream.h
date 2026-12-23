@@ -170,12 +170,12 @@ RateView modelRateView(const ModelCaps& c, int payIdentity);
 // 每请求归一化参数（已经 Config×Caps 取交集 clamp，见 ResolveSettings）
 struct UpRequest {
     std::string model;                    // 解析后的 config_name
-    std::vector<ChatMessage> messages;
-    std::vector<ToolDef> tools;           // 归一化工具声明
-    bool stream = true;
+    // 同步调用期间借用，避免按请求再次复制整段历史和工具定义。
+    const std::vector<ChatMessage>& messages;
+    const std::vector<ToolDef>& tools;
+    const std::string& instructions;      // Responses 单轮指令，不进入会话缓存
     std::string reasoningEffort;          // "" = 不设置；非空时透传 Raw v2 reasoning_effort_level
     bool maxMode = false;                 // Max / 1M 上下文
-    long long maxContextWindow = 0;       // Max 上下文窗口值
 };
 
 // 归一化事件
@@ -214,11 +214,3 @@ void logRequestFailure(const char* endpoint, const std::string& model, const Acc
 
 // 档位白名单校验 + clamp（不合法 → 不生效，返回 ""）
 std::string clampEffort(const ModelCaps& caps, const std::string& want);
-// Trae 原生档位归一（仅大小写归一，不转换档位名称）
-std::string normalizeEffortValue(std::string v);
-// Max 能力 clamp
-bool clampMaxMode(const ModelCaps& caps, bool want, long long cfgWindow, long long& outWindow);
-
-// 共享工具：累计快照 → 增量
-// allowReplace=true（正文）：非前缀或变短 → 整体替换；false（思考快照）：变短 → 丢弃帧
-bool snapshotDelta(std::string& last, const std::string& snap, std::string& delta, bool allowReplace = true);

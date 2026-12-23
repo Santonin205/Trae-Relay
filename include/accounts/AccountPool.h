@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -138,7 +139,7 @@ private:
     std::mutex m_usageMtx;
     // 使用记录内存缓存（新→旧，最多 100 条）：从文件尾部按需读取，
     // 落账时插入头部并淘汰最旧项，磁盘记录仍按原有 30 天策略保留。
-    std::vector<UsageRecord> m_usageCache;
+    std::deque<UsageRecord> m_usageCache;
     bool m_usageCacheLoaded = false;
     time_t m_usageTodayStart = 0, m_usageTodayEnd = 0;
     long long m_usageTodayCount = 0, m_usageTodayTokens = 0;

@@ -288,11 +288,11 @@ LRESULT WindowController::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             effort_ = effortFromId(id);
             for (int button : { IDC_BTN_EFF0, IDC_BTN_EFF1, IDC_BTN_EFF2 })
                 InvalidateRect(GetDlgItem(pageStatus_, button), nullptr, FALSE);
-            applyModelSettings(hwnd);
+            applyModelSettings(id);
         } else if (def && def->kind == Ck::Check && code == BN_CLICKED) {
             toggleChecked(id);
             InvalidateRect(GetDlgItem(pageHwnd(def->page), id), nullptr, FALSE);
-            if (id == IDC_CHK_MAX) applyModelSettings(hwnd);
+            if (id == IDC_CHK_MAX) applyModelSettings(id);
             else applySettingsInstant(hwnd);
         } else if (def && def->kind == Ck::Edit && def->page == PAGE_SETTINGS &&
                    code == EN_KILLFOCUS) {

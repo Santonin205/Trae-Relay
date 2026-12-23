@@ -103,8 +103,7 @@ void WindowController::destroyUi() {
     pageStatus_ = pageSettings_ = pageUsage_ = nullptr;
     navStatus_ = navUsage_ = navSettings_ = nullptr;
     usageRows_.clear();
-    modelCatalogNames_.clear();
-    modelCatalogCaps_.clear();
+    modelCatalogCaps_.reset();
     previousCard_ = {};
     previousCardWindow_ = nullptr;
     catalogVersion_ = -1;

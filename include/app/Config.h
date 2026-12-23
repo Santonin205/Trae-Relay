@@ -36,8 +36,6 @@ struct Config {
     int defaultIsMaxMode = 0;
     long long defaultMaxContextWindow = 0;
     bool defaultStream = false;         // OpenAI 规范默认 false；客户端显式传 stream 照常生效
-    bool autoContinue = true;
-    int maxAutoContinue = 10;
     // ===== responses =====
     bool responsesEnabled = true;
     bool responsesMapReasoningSummary = true;

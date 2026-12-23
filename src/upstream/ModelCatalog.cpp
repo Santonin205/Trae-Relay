@@ -366,12 +366,12 @@ static std::string catalogAccountKey(const Account& a) {
 void ModelCatalog::requestRefresh() {
     std::lock_guard<std::mutex> lk(m_mtx);
     ++m_generation;
-    m_cache.clear(); m_accountKey.clear(); m_cacheErr.clear();
-    m_attempted = false; m_everOk = false; m_refreshRequested = true;
+    m_cache.reset(); m_accountKey.clear(); m_cacheErr.clear();
+    m_attempted = false; m_refreshRequested = true;
     m_version.fetch_add(1); m_wake.notify_all();
 }
 
-std::vector<ModelCaps> ModelCatalog::all(Account& acc, std::string& err) {
+ModelCatalog::Snapshot ModelCatalog::all(Account& acc, std::string& err) {
     std::unique_lock<std::mutex> lk(m_mtx);
     m_wake.wait(lk, [this] { return m_attempted; });
     err = m_cacheErr;
@@ -524,17 +524,16 @@ bool ModelCatalog::refreshOnce(Account& acc, std::string& err) {
     {
         std::lock_guard<std::mutex> lk(m_mtx);
         if (acc.retired || generation != m_generation) { err = "账号已切换"; return false; }
-        m_cache = std::move(merged);
+        m_cache = std::make_shared<const std::vector<ModelCaps>>(std::move(merged));
         m_accountKey = catalogAccountKey(acc);
         m_cacheErr.clear();
-        m_everOk.store(true);
         m_version.fetch_add(1);
     }
     LOG_I("模型表已刷新：%d 个模型", modelCount);
     return true;
 }
 
-std::vector<ModelCaps> ModelCatalog::cached() const {
+ModelCatalog::Snapshot ModelCatalog::cached() const {
     std::lock_guard<std::mutex> lk(m_mtx);
     return m_cache;
 }
@@ -575,23 +574,21 @@ void ModelCatalog::stop() {
 }
 
 bool ModelCatalog::get(Account& acc, const std::string& configName, ModelCaps& out, std::string& err) {
-    auto all = this->all(acc, err);
-    for (auto& c : all) {
-        std::string a = c.configName, b = configName;
-        for (auto& ch : a) ch = (char)tolower((unsigned char)ch);
-        for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
-        if (a == b) {
+    auto models = all(acc, err);
+    if (!models || configName.empty()) return false;
+    for (const auto& c : *models) {
+        if (_stricmp(c.configName.c_str(), configName.c_str()) == 0) {
             out = c;
             return true;
         }
     }
     // display_name 模糊匹配
-    for (auto& c : all) {
+    std::string b = configName;
+    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
+    for (const auto& c : *models) {
         std::string d = c.displayName;
-        std::string b = configName;
         for (auto& ch : d) ch = (char)tolower((unsigned char)ch);
-        for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
-        if (!b.empty() && d.find(b) != std::string::npos) {
+        if (d.find(b) != std::string::npos) {
             out = c;
             return true;
         }

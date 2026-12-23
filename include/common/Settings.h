@@ -34,7 +34,6 @@ struct CoreSettings {
     // ===== defaults =====
     std::string defaultReasoningEffort;  // "" = null
     int defaultIsMaxMode = 0;
-    long long defaultMaxContextWindow = 0;
     bool defaultStream = false;
     // ===== accounts =====
     int maxConcurrentPerAccount = 2;

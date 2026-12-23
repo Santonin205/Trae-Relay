@@ -569,7 +569,7 @@ static bool usageParseLine(const std::string& line, UsageRecord& r) {
 }
 
 // 从尾部分块读取，达到上限即停止，不把整个历史文件装入内存。
-static void usageReadRecent(FILE* file, std::vector<UsageRecord>& rows, size_t limit) {
+static void usageReadRecent(FILE* file, std::deque<UsageRecord>& rows, size_t limit) {
     if (_fseeki64(file, 0, SEEK_END) != 0) return;
     auto end = _ftelli64(file);
     std::string reversed;
@@ -638,7 +638,6 @@ void AccountPool::usageEnsureCacheLocked() {
         FindClose(h);
     }
     std::sort(files.rbegin(), files.rend()); // 文件名含日期，字典序倒序=新→旧
-    m_usageCache.reserve(kUsageHistoryLimit);
     for (auto& name : files) {
         if (m_usageCache.size() >= kUsageHistoryLimit) break;
         FILE* f = _wfopen((dir + L"\\" + name).c_str(), L"rb");
@@ -655,11 +654,12 @@ void AccountPool::usageAppend(const UsageRecord& r) {
     usageAppendLine(r);
     if (m_usageCacheLoaded) {
         if (m_usageCache.size() == kUsageHistoryLimit) m_usageCache.pop_back();
-        m_usageCache.insert(m_usageCache.begin(), r);
+        m_usageCache.push_front(r);
     }
     if (r.ts >= m_usageTodayStart && r.ts < m_usageTodayEnd) {
         ++m_usageTodayCount;
-        m_usageTodayTokens += r.in + r.out + r.cache;
+        // 输入已包含命中的缓存，缓存只作为明细展示。
+        m_usageTodayTokens += r.in + r.out;
         if (r.creditsKnown && r.creditsDelta > 0)
             m_usageTodayCreditsConsumed += r.creditsDelta;
     }
@@ -701,7 +701,7 @@ long long AccountPool::usageCountToday(long long* tokens, double* creditsConsume
                 UsageRecord record;
                 if (!usageParseLine(line, record) || record.ts < start || record.ts >= end) continue;
                 ++m_usageTodayCount;
-                m_usageTodayTokens += record.in + record.out + record.cache;
+                m_usageTodayTokens += record.in + record.out;
                 if (record.creditsKnown && record.creditsDelta > 0)
                     m_usageTodayCreditsConsumed += record.creditsDelta;
             }

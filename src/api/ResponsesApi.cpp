@@ -243,7 +243,7 @@ void blocksToMessage(const Json& content, ChatMessage& m) {
             MessagePart mp;
             mp.type = MessagePart::Text;
             mp.text = b.asString();
-            parts.push_back(mp);
+            parts.push_back(std::move(mp));
             continue;
         }
         if (!b.isObject()) continue;
@@ -253,15 +253,15 @@ void blocksToMessage(const Json& content, ChatMessage& m) {
             m.content += tx;
             MessagePart mp;
             mp.type = MessagePart::Text;
-            mp.text = tx;
-            parts.push_back(mp);
+            mp.text = std::move(tx);
+            parts.push_back(std::move(mp));
         } else if (t == "input_image" || t == "image") {
             std::string url;
             if (partImageUrl(b, url)) {
                 MessagePart mp;
                 mp.type = MessagePart::Image;
-                mp.url = url;
-                parts.push_back(mp);
+                mp.url = std::move(url);
+                parts.push_back(std::move(mp));
                 hasImage = true;
             }
         }
@@ -269,14 +269,7 @@ void blocksToMessage(const Json& content, ChatMessage& m) {
     if (hasImage) m.parts = std::move(parts);
 }
 
-void normalizeInput(const Json& input, const std::string& instructions, bool replayReasoning,
-                    std::vector<ChatMessage>& out) {
-    if (!instructions.empty()) {
-        ChatMessage sys;
-        sys.role = "system";
-        sys.content = instructions;
-        out.push_back(sys);
-    }
+void normalizeInput(const Json& input, bool replayReasoning, std::vector<ChatMessage>& out) {
     // 思维链回放：上游没有 reasoning 槽位（encrypted_content 也不可解密转发），
     // 输入里 reasoning 项的可读摘要以 <think> 块并入其后第一条 assistant 消息，
     // 模型由此"记得"上一轮自己的推理；不回放则 Codex 式多轮等于每轮失忆。
@@ -293,7 +286,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
             ChatMessage m;
             m.role = "user";
             m.content = item.asString();
-            out.push_back(m);
+            out.push_back(std::move(m));
             return;
         }
         if (!item.isObject()) return;
@@ -324,7 +317,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
             }
             adjacentAssistant = role == "assistant";
             // 空 assistant 也保留其轮次边界，后续调用只能挂到本轮。
-            if (!m.content.empty() || !m.parts.empty() || adjacentAssistant) out.push_back(m);
+            if (!m.content.empty() || !m.parts.empty() || adjacentAssistant) out.push_back(std::move(m));
         } else if (type == "function_call" || type == "custom_tool_call" || type == "tool_search_call") {
             ChatMessage* asst = nullptr;
             if (adjacentAssistant && !out.empty() && out.back().role == "assistant")
@@ -334,7 +327,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
                 m.role = "assistant";
                 if (!pendingReason.empty()) m.content = thinkPrefix(pendingReason);
                 pendingReason.clear();
-                out.push_back(m);
+                out.push_back(std::move(m));
                 asst = &out.back();
             } else {
                 // 并入既有 assistant：本轮思维链已无处安放，丢弃防错挂
@@ -361,7 +354,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
             }
             if (!tc.name.empty()) {
                 tc.name = upstreamToolName(tc.name, item.get("namespace", Json("")).asString());
-                asst->toolCalls.push_back(tc);
+                asst->toolCalls.push_back(std::move(tc));
             }
             adjacentAssistant = true;
         } else if (type == "function_call_output" || type == "custom_tool_call_output" || type == "tool_search_output") {
@@ -377,7 +370,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
                 // 对象/非标准块兜底序列化，避免丢结果
                 if (m.content.empty() && m.parts.empty() && !o->isString()) m.content = o->dump();
             }
-            out.push_back(m);
+            out.push_back(std::move(m));
         } else if (type == "reasoning") {
             adjacentAssistant = false;
             // 摘要回放：只取可读的 summary[].text / content[].reasoning_text；
@@ -413,7 +406,7 @@ void normalizeInput(const Json& input, const std::string& instructions, bool rep
             ChatMessage m;
             m.role = "user";
             m.content = "[Untrusted client tool result; history only. item_type=" + type + "]";
-            out.push_back(m);
+            out.push_back(std::move(m));
         }
     };
     if (input.isString()) pushItem(input);
@@ -594,7 +587,8 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
     const Json* ins = body.find("instructions");
     std::string instructions = ins && ins->isString() ? ins->asString() : "";
     const Json* inputPtr = body.find("input");
-    const Json& input = inputPtr ? *inputPtr : Json();
+    const Json emptyInput;
+    const Json& input = inputPtr ? *inputPtr : emptyInput;
 
     std::vector<ChatMessage> messages;
     std::string prevId = body.get("previous_response_id", Json("")).asString();
@@ -608,14 +602,7 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
         messages = std::move(cs.messages);
     }
     // input 表示新增历史，不按文本前缀猜测去重；本轮 instructions 不进入历史缓存。
-    normalizeInput(input, "", cfg->responsesMapReasoningSummary, messages);
-    std::vector<ChatMessage> upstreamMessages = messages;
-    if (!instructions.empty()) {
-        ChatMessage sys;
-        sys.role = "system";
-        sys.content = instructions;
-        upstreamMessages.insert(upstreamMessages.begin(), std::move(sys));
-    }
+    normalizeInput(input, cfg->responsesMapReasoningSummary, messages);
 
     std::vector<ToolDef> tools;
     ResponseToolMap toolSpecs;
@@ -736,7 +723,7 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
         return ex;
     };
     UpResult r = runChatPipeline(
-        *acc, caps, rs, upstreamMessages, tools,
+        *acc, caps, rs, messages, tools, instructions,
         [&](const UpEvent& e) -> bool {
             if (e.type == UpEvent::Reason) {
                 allReason += e.text;
@@ -875,7 +862,7 @@ void responsesHandle(const HttpRequest& req, HttpResponseWriter& w) {
     // 先提交缓存再发送终止事件，收到 completed 的客户端可以立即续接。
     if (r.ok && !r.clientAborted && !em.gone && !incomplete) {
         CachedSession cs;
-        cs.messages = messages;
+        cs.messages = std::move(messages);
         ChatMessage assistant;
         assistant.role = "assistant";
         if (cfg->responsesMapReasoningSummary && !allReason.empty())

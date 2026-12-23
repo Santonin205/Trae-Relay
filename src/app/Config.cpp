@@ -88,8 +88,6 @@ void Config::applyJson(const Json& j) {
         defaultIsMaxMode = (int)d->get("isMaxMode", Json(defaultIsMaxMode)).asInt(defaultIsMaxMode) ? 1 : 0;
         defaultMaxContextWindow = d->get("maxContextWindow", Json((double)defaultMaxContextWindow)).asInt(defaultMaxContextWindow);
         defaultStream = d->get("stream", Json(defaultStream)).asBool(defaultStream);
-        autoContinue = d->get("autoContinue", Json(autoContinue)).asBool(autoContinue);
-        maxAutoContinue = (int)d->get("maxAutoContinue", Json(maxAutoContinue)).asInt(maxAutoContinue);
     }
     const Json* rs = j.find("responses");
     if (rs && rs->isObject()) {
@@ -248,8 +246,6 @@ Json Config::toJson() const {
     if (defaultMaxContextWindow) d.set("maxContextWindow", Json(defaultMaxContextWindow));
     else if (d.find("maxContextWindow")) d.set("maxContextWindow", Json(nullptr));
     d.set("stream", Json(defaultStream));
-    d.set("autoContinue", Json(autoContinue));
-    d.set("maxAutoContinue", Json(maxAutoContinue));
     j.set("defaults", d);
 
     Json rs = j.find("responses") && j.find("responses")->isObject() ? *j.find("responses") : Json::object();
@@ -362,7 +358,6 @@ std::shared_ptr<const CoreSettings> makeCoreSettings(const Config& cfg) {
     s->allowAnyApiKey = cfg.allowAnyApiKey;
     s->defaultReasoningEffort = cfg.defaultReasoningEffort;
     s->defaultIsMaxMode = cfg.defaultIsMaxMode;
-    s->defaultMaxContextWindow = cfg.defaultMaxContextWindow;
     s->defaultStream = cfg.defaultStream;
     s->maxConcurrentPerAccount = cfg.maxConcurrentPerAccount;
     s->minRequestIntervalMs = cfg.minRequestIntervalMs;

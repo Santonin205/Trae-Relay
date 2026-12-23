@@ -65,13 +65,12 @@ private:
     int pagerX_ = 0;               // 分页条左缘（逻辑坐标），信息文字贴其左侧
     std::vector<UsageRecord> usageRows_; // 当前行数据（自绘列对齐用）
     // 思考强度三档状态（不再用控件 ID 充当状态值）
-    enum Effort { EffortLow, EffortHigh, EffortXHigh };
-    Effort effort_ = EffortHigh;
+    enum Effort { EffortNone, EffortLow, EffortHigh, EffortXHigh };
+    Effort effort_ = EffortNone;
     // BS_OWNERDRAW 复选框的选中态必须自行维护（BM_SETCHECK 对非 checkbox 风格无效）
     std::map<int, bool> checkStates_;
     // 模型下拉按 index 对齐的真实 configName 与能力档案（下拉显示文本追加倍率）
-    std::vector<std::string> modelCatalogNames_;
-    std::vector<ModelCaps> modelCatalogCaps_;
+    ModelCatalog::Snapshot modelCatalogCaps_;
     int catalogVersion_ = -1; // 已填充到 UI 的模型目录版本（ModelCatalog::version）
     
     unsigned int statusTick_ = 0;
@@ -142,9 +141,7 @@ private:
     std::wstring modelRateLabel(const RateView& v);
     std::string selectedModelName();
     bool refreshModelSettings(HWND);
-    void applyModelSettings(HWND hwnd);
-    bool supportsEffort(const ModelCaps& caps, const std::string& effort);
-    std::string nativeEffortFor(Effort effort, const ModelCaps& caps);
+    void applyModelSettings(int changedId);
     void loadModelSelection(HWND);
     void paintSettingsPage(visual::Canvas& dc, int width, int);
     void layoutSettingsPage();

@@ -178,8 +178,8 @@ static Json soloContent(const ChatMessage& m) {
         if (text.empty()) return;
         Json t = Json::object();
         t.set("type", Json("text"));
-        t.set("text", Json(text));
-        arr.push_back(t);
+        t.set("text", Json(std::move(text)));
+        arr.push_back(std::move(t));
     };
     if (!m.parts.empty()) {
         for (const auto& p : m.parts) {
@@ -190,8 +190,8 @@ static Json soloContent(const ChatMessage& m) {
                 im.set("type", Json("image_url"));
                 Json iu = Json::object();
                 iu.set("url", Json(p.url));
-                im.set("image_url", iu);
-                arr.push_back(im);
+                im.set("image_url", std::move(iu));
+                arr.push_back(std::move(im));
             }
         }
     } else {
@@ -209,10 +209,10 @@ static void appendSoloText(Json& messages, const std::string& role, std::string 
     Json arr = Json::array();
     Json t = Json::object();
     t.set("type", Json("text"));
-    t.set("text", Json(text));
-    arr.push_back(t);
-    m.set("content", arr);
-    messages.push_back(m);
+    t.set("text", Json(std::move(text)));
+    arr.push_back(std::move(t));
+    m.set("content", std::move(arr));
+    messages.push_back(std::move(m));
 }
 
 // 追加一条归一化消息（含多模态 parts；含图片时即使无文本也必须追加）
@@ -221,13 +221,14 @@ static void appendSoloChatMessage(Json& messages, const std::string& role, const
     if (content.size() == 0) return;
     Json msg = Json::object();
     msg.set("role", Json(role));
-    msg.set("content", content);
-    messages.push_back(msg);
+    msg.set("content", std::move(content));
+    messages.push_back(std::move(msg));
 }
 
 // 只转换本次上行消息，不修改原始消息或 Responses 会话缓存。
-static Json soloMessages(const std::vector<ChatMessage>& input) {
+static Json soloMessages(const std::vector<ChatMessage>& input, const std::string& instructions) {
     Json messages = Json::array();
+    if (!instructions.empty()) appendSoloText(messages, "system", instructions);
     std::vector<Json> pendingImages;
     std::map<std::string, std::string> toolNames;
     auto flushImages = [&] {
@@ -247,11 +248,11 @@ static Json soloMessages(const std::vector<ChatMessage>& input) {
             Json text = Json::array();
             Json images = Json::array();
             for (size_t i = 0; i < content.size(); ++i) {
-                const Json& part = content.at(i);
+                Json& part = content.at(i);
                 if (part.get("type", Json("")).asString() == "image_url")
-                    images.push_back(part);
+                    images.push_back(std::move(part));
                 else
-                    text.push_back(part);
+                    text.push_back(std::move(part));
             }
             if (!images.empty()) {
                 // 沿用已验证的工具图片转换：用用户图片消息承载，
@@ -268,7 +269,7 @@ static Json soloMessages(const std::vector<ChatMessage>& input) {
                 marker.set("type", Json("text"));
                 marker.set("text", Json(label));
                 parts.push_back(marker);
-                for (size_t i = 0; i < images.size(); ++i) parts.push_back(images.at(i));
+                for (size_t i = 0; i < images.size(); ++i) parts.push_back(std::move(images.at(i)));
                 Json imageMessage = Json::object();
                 imageMessage.set("role", Json("user"));
                 imageMessage.set("content", std::move(parts));
@@ -285,7 +286,7 @@ static Json soloMessages(const std::vector<ChatMessage>& input) {
             msg.set("tool_call_id", Json(callId));
             if (!m.toolName.empty()) msg.set("name", Json(m.toolName));
             msg.set("content", std::move(text));
-            messages.push_back(msg);
+            messages.push_back(std::move(msg));
             continue;
         }
         if (role == "assistant" && !m.toolCalls.empty()) {
@@ -305,11 +306,11 @@ static Json soloMessages(const std::vector<ChatMessage>& input) {
                 Json t = Json::object();
                 t.set("id", Json(tc.id.empty() ? ("call_" + crypto::genUuid()) : tc.id));
                 t.set("type", Json("function"));
-                t.set("function_call", fc);
-                tcs.push_back(t);
+                t.set("function_call", std::move(fc));
+                tcs.push_back(std::move(t));
             }
-            msg.set("tool_calls", tcs);
-            messages.push_back(msg);
+            msg.set("tool_calls", std::move(tcs));
+            messages.push_back(std::move(msg));
             continue;
         }
         if (role == "system") {
@@ -335,7 +336,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     body.set("session_id", Json(sessionId));
     // 个人账号按请求隔离计费归属；企业账号保持原有双 UUID 行为。
     body.set("conversation_id", Json(personalAccount ? sessionId : crypto::genUuid()));
-    body.set("messages", soloMessages(req.messages));
+    body.set("messages", soloMessages(req.messages, req.instructions));
     // Raw v2 的 function 通过请求头传递，模型名使用详情目录中的原生档案。
     const std::string ideFunction = caps.ideFunction.empty() ? "chat_v3" : caps.ideFunction;
     body.set("stream", Json(true));

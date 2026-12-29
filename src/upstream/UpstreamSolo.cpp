@@ -32,7 +32,7 @@ static std::string safeSoloDetail(std::string text) {
     return text;
 }
 
-static std::string soloErrorDetail(http::Stream& stream) {
+std::string upstreamErrorDetail(http::Stream& stream) {
     constexpr size_t limit = 4096;
     const std::string body = stream.readBodyPrefix(limit + 1);
     std::string detail;
@@ -103,8 +103,8 @@ static bool applySessionCacheUsage(const Json& response, const std::string& sess
     return true;
 }
 
-static void enrichSessionCacheUsage(const std::string& sessionId, http::Headers headers,
-                                    Json& usage) {
+void enrichSessionCacheUsage(const std::string& sessionId, http::Headers headers,
+                             Json& usage, const std::string& host) {
     // 落账可能晚于 done：最多查三次，间隔 200/400ms，每阶段超时 800ms。
     // 总重试窗口到期后不再发起新请求；请求本身由 WinHTTP 短超时收束。
     constexpr int kAttempts = 3;
@@ -125,7 +125,7 @@ static void enrichSessionCacheUsage(const std::string& sessionId, http::Headers 
         headers.set("x-request-id", crypto::genUuid());
         ++attempts;
         auto response = http::send("POST",
-            std::string(kSoloHost) + "/api/v1/commercial/get_session_usage",
+            host + "/api/v1/commercial/get_session_usage",
             headers, body.dump(), kTimeoutMs, kTimeoutMs);
         if (!response.ok()) {
             reason = response.error.empty() ? "HTTP " + std::to_string(response.status) : response.error;
@@ -388,7 +388,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     r.httpStatus = stream->status;
     if (stream->status != 200) {
         r.code = stream->status == 401 ? 1001 : 0;
-        r.error = "raw chat v2 HTTP " + std::to_string(stream->status) + ": " + soloErrorDetail(*stream);
+        r.error = "raw chat v2 HTTP " + std::to_string(stream->status) + ": " + upstreamErrorDetail(*stream);
         return r;
     }
 
@@ -598,7 +598,7 @@ UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps,
     if (personalAccount) {
         try {
             // 沿用本次上游请求的账号鉴权，在两种 API 最终 usage/使用记录之前补齐。
-            enrichSessionCacheUsage(sessionId, hd, r.usage);
+            enrichSessionCacheUsage(sessionId, hd, r.usage, kSoloHost);
         } catch (const std::exception& e) {
             LOG_W("缓存用量补查异常，保留 SSE 用量：session=%s reason=%s",
                   sessionId.c_str(), e.what());

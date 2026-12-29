@@ -1,4 +1,4 @@
-// Upstream.h - 上游 Raw v2 通道：归一化请求/事件流、请求头构造、能力 clamp
+// Upstream.h - 上游通道：归一化请求/事件流、请求头构造、能力 clamp
 #pragma once
 #include <functional>
 #include <memory>
@@ -174,7 +174,7 @@ struct UpRequest {
     const std::vector<ChatMessage>& messages;
     const std::vector<ToolDef>& tools;
     const std::string& instructions;      // Responses 单轮指令，不进入会话缓存
-    std::string reasoningEffort;          // "" = 不设置；非空时透传 Raw v2 reasoning_effort_level
+    std::string reasoningEffort;          // "" = 不设置；非空时透传 reasoning_effort_level
     bool maxMode = false;                 // Max / 1M 上下文
 };
 
@@ -208,7 +208,15 @@ http::Headers ideHeaders(const Account& acc, const std::string& ideVersion,
 // Raw v2 通道实现（UpstreamSolo.cpp）
 UpResult upstreamSolo(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink);
 
-// 固定走 Raw v2 通道；401/1001 时刷新令牌重试一次
+// 国内个人账号走 V5，每个入站请求新建 ID，并携带完整历史。
+UpResult upstreamV5(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink);
+
+// 两种通道共用的脱敏错误正文和真实账单补查。
+std::string upstreamErrorDetail(http::Stream& stream);
+void enrichSessionCacheUsage(const std::string& sessionId, http::Headers headers,
+                             Json& usage, const std::string& host);
+
+// 按账号选择通道；401/1001 时刷新令牌重试一次。
 UpResult upstreamDispatch(const UpRequest& req, Account& acc, const ModelCaps& caps, const UpSink& sink);
 void logRequestFailure(const char* endpoint, const std::string& model, const Account& acc, const UpResult& result);
 

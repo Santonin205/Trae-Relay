@@ -50,6 +50,7 @@ set(TRAE_SOURCES
     ${SRC}/upstream/ModelCatalog.cpp
     ${SRC}/upstream/Upstream.cpp
     ${SRC}/upstream/UpstreamSolo.cpp
+    ${SRC}/upstream/UpstreamV5.cpp
     ${SRC}/common/Crypto.cpp
     ${SRC}/common/Http.cpp
     ${SRC}/common/HttpServer.cpp

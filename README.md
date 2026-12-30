@@ -160,6 +160,7 @@ src/                    C++ 源码、资源和版本模板
 include/                头文件
 docs/images/            界面预览截图与赞赏码
 CMakeLists.txt          CMake 构建配置
+LICENSE                 GNU GPL 3.0 许可证全文
 README.md               项目说明
 ```
 
@@ -186,6 +187,10 @@ README.md               项目说明
 | `responses_sessions.json` | 开启持久化后的会话缓存 |
 
 登录凭据使用 Windows DPAPI 加密，绑定保存时的 Windows 用户。更换电脑或 Windows 用户后，请重新登录。
+
+## 开源协议
+
+Trae Relay 仅采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。第三方组件保留各自的许可证。
 
 ## 支持作者
 

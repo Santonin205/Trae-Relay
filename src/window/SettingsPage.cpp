@@ -32,9 +32,23 @@ void WindowController::paintSettingsPage(Canvas& dc, int width, int) {
     paintField(dc, pageSettings_, IDC_ED_MINUTE);
     drawText(dc, L"分", { 588, 403, 24, 32 }, FSmall, C_MUTED,
              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    drawDivider(dc, 60, 452, width - 60);
+    drawText(dc, L"抖动", { 620, 403, 32, 32 }, FBody, C_TEXT,
+             DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    paintField(dc, pageSettings_, IDC_ED_JITTER);
+    drawText(dc, L"分钟", { 716, 403, 40, 32 }, FSmall, C_MUTED,
+             DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    if (Config::instance().checkinJitterMinutes > 0) {
+        // 抖动按账号独立生成，这里只说明规则，具体时刻见凭据管理每行。
+        auto& cfg = Config::instance();
+        wchar_t hint[128]{};
+        swprintf(hint, 128, L"每个账号在 %02d:%02d 后各自随机延后 0～%d 分钟，当天固定",
+                 cfg.checkinHour, cfg.checkinMinute, cfg.checkinJitterMinutes);
+        drawText(dc, hint, { 60, 436, width - 120, 16 }, FSmall, C_MUTED,
+                 DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    }
+    drawDivider(dc, 60, 466, width - 60);
     // —— 日志 ——
-    paintGroupLabel(dc, 60, 468, L"日志");
+    paintGroupLabel(dc, 60, 478, L"日志");
 }
 
 void WindowController::layoutSettingsPage() {
@@ -47,7 +61,8 @@ void WindowController::layoutSettingsPage() {
     place(pageSettings_, GetDlgItem(pageSettings_, IDC_CHK_CHECKIN), { 60, 403, 240, 32 });
     placeField(pageSettings_, IDC_ED_HOUR);
     placeField(pageSettings_, IDC_ED_MINUTE);
-    place(pageSettings_, GetDlgItem(pageSettings_, IDC_CHK_LOGGING), { 60, 500, 220, 32 });
+    placeField(pageSettings_, IDC_ED_JITTER);
+    place(pageSettings_, GetDlgItem(pageSettings_, IDC_CHK_LOGGING), { 60, 506, 220, 32 });
 }
 
 void WindowController::createSettingsControls() {
@@ -65,6 +80,7 @@ void WindowController::createSettingsControls() {
                 IDC_CHK_CHECKIN);
     makeControl(pageSettings_, L"", WS_VISIBLE | ES_NUMBER, IDC_ED_HOUR);
     makeControl(pageSettings_, L"", WS_VISIBLE | ES_NUMBER, IDC_ED_MINUTE);
+    makeControl(pageSettings_, L"", WS_VISIBLE | ES_NUMBER, IDC_ED_JITTER);
     makeControl(pageSettings_, L"开启日志", WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY,
                 IDC_CHK_LOGGING);
     wchar_t value[64]{};
@@ -79,6 +95,8 @@ void WindowController::createSettingsControls() {
     setControlText(GetDlgItem(pageSettings_, IDC_ED_HOUR), value);
     swprintf(value, 64, L"%02d", cfg.checkinMinute);
     setControlText(GetDlgItem(pageSettings_, IDC_ED_MINUTE), value);
+    swprintf(value, 64, L"%d", cfg.checkinJitterMinutes);
+    setControlText(GetDlgItem(pageSettings_, IDC_ED_JITTER), value);
     setChecked(IDC_CHK_LOGGING, cfg.loggingEnabled);
 }
 
@@ -108,6 +126,14 @@ void WindowController::applySettingsInstant(HWND hwnd) {
         setControlText(GetDlgItem(pageSettings_, IDC_ED_MINUTE), value);
         return;
     }
+    GetWindowTextW(GetDlgItem(pageSettings_, IDC_ED_JITTER), value, 64);
+    int jitter = _wtoi(value);
+    if (jitter < 0 || jitter > 1440) {
+        MessageBoxW(hwnd, L"抖动范围必须是 0 到 1440 分钟。", L"设置无效", MB_ICONERROR);
+        swprintf(value, 64, L"%d", cfg.checkinJitterMinutes);
+        setControlText(GetDlgItem(pageSettings_, IDC_ED_JITTER), value);
+        return;
+    }
     bool listenerChanged = port != cfg.servicePort || isChecked(IDC_CHK_LAN) != cfg.allowLan;
     cfg.servicePort = port;
     cfg.allowLan = isChecked(IDC_CHK_LAN);
@@ -118,6 +144,7 @@ void WindowController::applySettingsInstant(HWND hwnd) {
     if (!cfg.checkinEnabled) checkinWorker_.request_stop();
     cfg.checkinHour = hour;
     cfg.checkinMinute = minute;
+    cfg.checkinJitterMinutes = jitter;
     const bool previousLoggingEnabled = cfg.loggingEnabled;
     cfg.loggingEnabled = isChecked(IDC_CHK_LOGGING);
     bool wantAutostart = isChecked(IDC_CHK_AUTOSTART);

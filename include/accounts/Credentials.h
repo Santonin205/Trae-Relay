@@ -11,6 +11,7 @@ struct CredentialRow {
     bool autoCheckin = false;
     long long checkinDay = 0;
     int checkinResult = 2;
+    int checkinTarget = -1;   // 该账号当日实际签到时刻（自 0 点起分钟数）
     std::string tenantName;
     Json enterpriseUsage = Json::object();
 };
@@ -30,6 +31,8 @@ bool discover(std::string& error);
 void refreshAll();
 bool setAutoCheckin(const std::string& id, bool enabled, std::string& error);
 long long checkinDay();
+// 单个账号当日实际签到时刻（自 0 点起的分钟数）：按账号独立抖动，各账号不同。
+int checkinTargetMinute(const std::string& id, long long day);
 bool hasDueCheckin(long long day, long long now);
 void runAutoCheckins(std::stop_token stop);
 void saveCheckinResult(const Account& account, long long day, int result);

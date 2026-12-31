@@ -49,8 +49,10 @@ void WindowController::tickAutoCheckin(HWND hwnd) {
         const long long today = (local.tm_year + 1900LL) * 10000 +
                                (local.tm_mon + 1) * 100 + local.tm_mday;
         int nowMin = local.tm_hour * 60 + local.tm_min;
-        int targetMin = cfg.checkinHour * 60 + cfg.checkinMinute;
-        if (nowMin < targetMin || checkinRunning_.load() || credentials::busy()) return;
+        // 每个账号有各自的抖动时刻，这里只用最早可能时刻做廉价的提前退出，
+        // 具体是否到点由 hasDueCheckin 按账号判定。
+        int baseMin = cfg.checkinHour * 60 + cfg.checkinMinute;
+        if (nowMin < baseMin || checkinRunning_.load() || credentials::busy()) return;
         if (credentials::hasDueCheckin(today,now)) {
             checkinRunning_ = true;
             checkinAccount_.reset();
